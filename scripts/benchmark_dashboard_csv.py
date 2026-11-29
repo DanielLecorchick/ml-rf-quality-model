@@ -35,50 +35,12 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
-FEATURE_PREFIX = "feature__"
+from rf_quality.dashboard_features import COMPACT_FEATURES, FEATURE_PREFIX, RF_FEATURES
+from rf_quality.feature_artifacts import MODEL_TYPES, save_feature_bundle, score_estimator
+
 KD1LE_SITE = "KD1LE (three nodes)"
 SEEDS = tuple(range(42, 62))
 MODELS = ("majority", "logistic", "xgboost", "isolation_forest")
-# Dashboard sqa-0.1 feature schema. Metadata cannot become a predictor by taking the prefix.
-SUMMARY_FAMILIES = (
-    "above_noise_bin_fraction",
-    "amplitude_kurtosis",
-    "crest_factor_db",
-    "fft_bin_width_hz",
-    "max_step_over_rms",
-    "mean_component_power_fraction",
-    "noise_psd_db_native_per_hz",
-    "nonfinite_fraction",
-    "peak_amplitude_native",
-    "peak_baseband_hz",
-    "power_db_native",
-    "received_bandwidth_99_hz",
-    "repeat_pair_fraction",
-    "rms_native",
-    "signal_detected_proxy",
-    "spectral_contrast_db",
-    "spectral_entropy",
-    "spectral_flatness",
-    "spectral_region_count",
-    "zero_fraction",
-)
-SPECIAL_FEATURES = {
-    "longest_gap_seconds_worst",
-    "longest_repeated_run_seconds_worst",
-    "longest_zero_run_seconds_worst",
-    "missing_fraction_worst",
-    "nonfinite_sample_fraction_worst",
-    "signal_presence_fraction_valid_min_channel",
-    "unreadable_samples_worst",
-}
-RF_FEATURES = {
-    f"{FEATURE_PREFIX}{family}_{stat}"
-    for family in SUMMARY_FAMILIES
-    for stat in ("max", "mean", "min", "p05", "p50", "p95")
-} | {FEATURE_PREFIX + name for name in SPECIAL_FEATURES}
-COMPACT_FEATURES = {f"{FEATURE_PREFIX}{family}_mean" for family in SUMMARY_FAMILIES} | {
-    FEATURE_PREFIX + name for name in SPECIAL_FEATURES
-}
 CHRONOLOGY = "Oct 1-3 train / Oct 4 validation / Oct 5-6 test"
 VALIDATION_START = pd.Timestamp("2026-10-04", tz="UTC")
 TEST_START = pd.Timestamp("2026-10-05", tz="UTC")
@@ -237,20 +199,7 @@ def chronological_split(df):
     )
 
 
-def score_model(name, Xtr, ytr, Xval, yval, Xtest, seed):
-    start = time.perf_counter()
-    if name == "majority":
-        poor_fraction = float(ytr.mean())
-        test_start = time.perf_counter()
-        scores = np.repeat(poor_fraction, len(Xtest))
-        end = time.perf_counter()
-        timings = {
-            "fit_seconds": end - start,
-            "model_fit_seconds": test_start - start,
-            "threshold_selection_seconds": 0.0,
-            "test_scoring_seconds": end - test_start,
-        }
-        return scores, 0.5, timings, None
+def fit_model(name, Xtr, ytr, seed):
     if name == "logistic":
         model = make_pipeline(
             SimpleImputer(strategy="median"),
@@ -285,18 +234,31 @@ def score_model(name, Xtr, ytr, Xval, yval, Xtest, seed):
         ).fit(clean)
     else:
         raise ValueError(name)
+    return model
+
+
+def score_model(name, Xtr, ytr, Xval, yval, Xtest, seed):
+    start = time.perf_counter()
+    if name == "majority":
+        poor_fraction = float(ytr.mean())
+        test_start = time.perf_counter()
+        scores = np.repeat(poor_fraction, len(Xtest))
+        end = time.perf_counter()
+        timings = {
+            "fit_seconds": end - start,
+            "model_fit_seconds": test_start - start,
+            "threshold_selection_seconds": 0.0,
+            "test_scoring_seconds": end - test_start,
+        }
+        return scores, 0.5, timings, None
+    model = fit_model(name, Xtr, ytr, seed)
     fit_end = time.perf_counter()
     importance = model.feature_importances_ if name == "xgboost" else None
 
-    def score(X):
-        if name == "isolation_forest":
-            return -model.decision_function(X)
-        return model.predict_proba(X)[:, 1]
-
     validation_start = time.perf_counter()
-    cutoff = threshold_on_validation(yval, score(Xval))
+    cutoff = threshold_on_validation(yval, score_estimator(name, model, Xval))
     test_start = time.perf_counter()
-    scores = score(Xtest)
+    scores = score_estimator(name, model, Xtest)
     end = time.perf_counter()
     timings = {
         "fit_seconds": end - start,
@@ -313,6 +275,63 @@ def split_manifest(df, groups, seed, partitions, names):
         manifest[f"{label}_observation_ids"] = df.observation_id.iloc[idx].tolist()
         manifest[f"{label}_sites"] = sorted(set(groups[idx]))
     return manifest
+
+
+def export_feature_model(df, groups, X, y, args, raw_sha256, mapping_bytes):
+    """Refit one preselected model on existing grouped partitions without test evaluation."""
+    split_bytes = args.split_manifest.read_bytes()
+    splits = json.loads(split_bytes)
+    if not isinstance(splits, list) or any(not isinstance(split, dict) for split in splits):
+        raise ValueError("Expected the grouped benchmark splits.json")
+    matches = [split for split in splits if split.get("seed") == args.split_seed]
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one split for --split-seed")
+    split = matches[0]
+    row_by_id = {key: row for row, key in enumerate(df.observation_id)}
+    partitions = []
+    used_ids = set()
+    used_sites = set()
+    for label in ("train", "validation", "test"):
+        ids = split.get(f"{label}_observation_ids")
+        if (not isinstance(ids, list) or not ids
+                or any(not isinstance(key, str) or key not in row_by_id for key in ids)
+                or len(ids) != len(set(ids)) or not used_ids.isdisjoint(ids)):
+            raise ValueError(f"Invalid or overlapping {label} observation IDs in split manifest")
+        idx = np.array([row_by_id[key] for key in ids])
+        sites = set(groups[idx])
+        if split.get(f"{label}_sites") != sorted(sites) or not used_sites.isdisjoint(sites):
+            raise ValueError(f"Mismatched or overlapping {label} sites in split manifest")
+        used_ids.update(ids)
+        used_sites.update(sites)
+        partitions.append(idx)
+    if used_ids != row_by_id.keys():
+        raise ValueError("Split does not cover the selected dataset subset")
+    train, val, _ = partitions
+    if any(set(y[idx]) != {0, 1} for idx in (train, val)):
+        raise ValueError("Training and validation must each contain both classes")
+    names = training_features(X.iloc[train])
+    if split.get("feature_names") != names:
+        raise ValueError("Training feature order differs from the split manifest")
+    model = fit_model(args.export_model, X.iloc[train][names].to_numpy(), y[train], args.split_seed)
+    cutoff = threshold_on_validation(
+        y[val], score_estimator(args.export_model, model, X.iloc[val][names].to_numpy())
+    )
+    return save_feature_bundle(
+        args.out, name=args.export_model, model=model, threshold=cutoff,
+        split=split_manifest(df, groups, args.split_seed, partitions, names),
+        provenance={
+            "dataset_sha256": raw_sha256,
+            "dataset_kind": args.dataset_kind,
+            "subset": args.subset,
+            "site_map_sha256": hashlib.sha256(mapping_bytes).hexdigest()
+            if mapping_bytes is not None else None,
+            "source_split_sha256": hashlib.sha256(split_bytes).hexdigest(),
+            "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "lock_sha256": hashlib.sha256(
+                Path(__file__).resolve().parents[1].joinpath("uv.lock").read_bytes()
+            ).hexdigest(),
+        },
+    )
 
 
 def evaluate(df, y, groups, X, seed, partitions):
@@ -527,11 +546,26 @@ def main():
     parser.add_argument(
         "--site-map", type=Path, help="Optional JSON mapping station names to physical sites"
     )
+    parser.add_argument("--export-model", choices=MODEL_TYPES, help="Export a fitted feature bundle")
+    parser.add_argument("--split-manifest", type=Path, help="Existing grouped benchmark splits.json")
+    parser.add_argument("--split-seed", type=int, help="Exact seed to export from the manifest")
+    parser.add_argument("--dataset-sha256", help="Expected SHA-256 for the export input")
+    parser.add_argument("--dataset-kind", choices=("observational", "synthetic"), default="observational",
+                        help="Synthetic is reserved for explicitly generated local fixtures")
     args = parser.parse_args()
+    export_options = (args.split_manifest, args.split_seed, args.dataset_sha256)
+    if args.export_model and (None in export_options or args.split_seed < 0):
+        parser.error("Export requires --split-manifest, --split-seed and --dataset-sha256")
+    if not args.export_model and (any(value is not None for value in export_options)
+                                  or args.dataset_kind != "observational"):
+        parser.error("Split and dataset identity options require --export-model")
     if not 1 <= args.seeds <= len(SEEDS):
         parser.error(f"--seeds must be between 1 and {len(SEEDS)}")
 
     raw = args.csv.read_bytes()
+    raw_sha256 = hashlib.sha256(raw).hexdigest()
+    if args.export_model and raw_sha256 != args.dataset_sha256:
+        parser.error("CSV SHA-256 does not match --dataset-sha256")
     df, candidates = read_dataset(raw)
     aliases = {}
     mapping_bytes = args.site_map.read_bytes() if args.site_map else None
@@ -563,6 +597,13 @@ def main():
         parser.error("Selected subset has no observations")
     frequency = frequency.reset_index(drop=True)
     X, y = df[candidates], (1 - df.target_usable).to_numpy()
+    if args.export_model:
+        try:
+            destination = export_feature_model(df, groups, X, y, args, raw_sha256, mapping_bytes)
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        print(f"Exported {args.export_model} feature artifact to {destination}")
+        return
     seeds = SEEDS[: args.seeds]
     rows, predictions, splits, gains_by_split = [], [], [], []
     for seed in seeds:
@@ -621,7 +662,7 @@ def main():
     variation = X.nunique().gt(1)  # Descriptive only.
     profile = {
         "source_file": str(args.csv),
-        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sha256": raw_sha256,
         "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "lock_sha256": hashlib.sha256(
             Path(__file__).resolve().parents[1].joinpath("uv.lock").read_bytes()

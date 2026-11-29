@@ -7,9 +7,9 @@ CS523 Team 4 studies whether RF data from the PSWS Grape Digital RF network is s
 | Question | Current evidence |
 |---|---|
 | RQ1. Can models learn RF observation quality reliably? | An exploratory 63-observation tabular pilot compares four models across held-out sites and later dates. |
-| RQ2. Can the system serve fast, interpretable, reproducible, scalable predictions? | Saved window models, a local FastAPI service, and reusable latency, throughput, and preprocessing benchmarks. |
+| RQ2. Can the system serve fast, interpretable, reproducible, scalable predictions? | Trusted I/Q and observation-feature artifacts, strict FastAPI request schemas, and local latency, throughput, and preprocessing benchmarks. |
 | RQ3. Which RF features predict quality? | Training-fit XGBoost gain ranks features in the CSV pilot. |
-| RQ4. Can station alerts identify persistent problems? | Local SQLite alerts and held-out station diagnostics are implemented. Real incident detection remains unmeasured. |
+| RQ4. Can station alerts identify persistent problems? | A loopback demo verifies synthetic station aggregation, deduplication, and alert cooldown in SQLite. Real incident detection remains unmeasured. |
 | RQ5. How can we obtain and validate labels? | Dashboard label provenance, a window annotation workflow, and an expert-review protocol. |
 
 See [research progress](docs/RESEARCH_PROGRESS.md) for evidence and open work. The [CSV pilot study](docs/CSV_PILOT_STUDY.md) has figures from reviewed PSWS observations, and the [synthetic performance results](docs/RESEARCH_PROGRESS.md#synthetic-performance-measurements) describe local preprocessing and serving.
@@ -81,7 +81,13 @@ rf-quality serve --model results/psws-windows/seed-42/xgboost/artifact \
   --alert-db results/local_alerts.sqlite --port 8000
 ```
 
-The loopback service exposes single and batched predictions, model metadata, and recent station status. Predictions include scores, thresholds, and extracted RF features. Local alerts use the recent predicted poor-quality fraction and a cooldown. See [API requests and alert dispatch](docs/LOCAL_API.md) and [performance benchmark commands](docs/VERIFICATION.md).
+The loopback service exposes I/Q predictions, model metadata, and recent station status. Export XGBoost or Isolation Forest from a specified dashboard split and start a feature-only server with `rf-quality serve --feature-model <bundle>`, or supply both model options. `GET /model/features` lists the exact input schema for `POST /predict/features` and `POST /predict/features/batch`. Feature predictions include the poor-quality score, validation threshold, and calibration status. See [export commands and API examples](docs/LOCAL_API.md#serve-dashboard-csv-feature-predictions).
+
+```bash
+python scripts/demo_feature_api.py --out results/feature-api/demo
+```
+
+The simulated demo exercises inference, station thresholds, deduplication, cooldown, and local alert history over loopback HTTP. Pilot predictions run without station alerts, and simulated histories use separate SQLite storage from I/Q windows. See [verification and benchmark commands](docs/VERIFICATION.md).
 
 ## Testing and validation
 

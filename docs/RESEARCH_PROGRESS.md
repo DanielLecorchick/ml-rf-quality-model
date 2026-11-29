@@ -5,9 +5,9 @@ The dashboard export provides observational PSWS pilot evidence at the whole-obs
 | Question | Evidence available | Outstanding work |
 |---|---|---|
 | **RQ1 — Can we learn RF observation quality reliably?** | Twenty seeded site splits compare majority, logistic regression, XGBoost, and Isolation Forest. A single calendar holdout scores later days with overlapping sites. Held-out site performance varies substantially. | Collect representative sites and dates with poor and usable examples at each frequency. Reserve an independent test set. Join reviewed observations to raw I/Q and compare all five window models under a site- and observation-aware protocol. |
-| **RQ2 — Can predictions be fast, interpretable, reproducible, and scalable?** | Local FastAPI validates I/Q shape, extracts RF features, returns scores and thresholds, and reloads trusted bundles. The locked workflow, bundle checksums, test manifests, and local latency, throughput, and peak RSS scripts support reproducibility. | Measure with representative real windows, varied batch sizes, and concurrent clients on target hardware. Evaluate distributed preprocessing separately, validate GPU execution, and evaluate score calibration and decision explanations. |
+| **RQ2 — Can predictions be fast, interpretable, reproducible, and scalable?** | FastAPI serves trusted I/Q and dashboard-feature bundles. Feature requests enforce each artifact's training schema and return the model ID, validation threshold, decision margin, and score semantics. Both feature bundles reproduced the original held-out scores after reload. Serial ASGI benchmarks measured single and batched inference. | Measure with representative real windows, varied batch sizes, and concurrent clients on target hardware. Evaluate distributed preprocessing separately, validate GPU execution, and evaluate score calibration and decision explanations. |
 | **RQ3 — Which RF features predict quality?** | The pilot reports mean XGBoost gain from training fits. Noise spectral density, baseband peak, and amplitude-related features rank highly. Label and frequency sensitivity runs expose substantial confounding. | Test feature-family ablation and ranking stability on independently reviewed, frequency-balanced sites. Audit feature extraction and units against matching waveforms. |
-| **RQ4 — Can alerts identify persistent station problems?** | SQLite station history, poor-fraction triggers, deduplication, and cooldown have software tests. Per-station held-out window diagnostics and whole-observation station counts are available. | Collect incident and recovery timelines. Measure event-level recall, false alerts per station-day, time to detection, and sensitivity to insufficient data. Validate delivery against the actual external Vector contract. |
+| **RQ4 — Can alerts identify persistent station problems?** | A loopback demo aggregated simulated feature predictions by station, emitted an alert at two poor observations out of three, deduplicated a replay, suppressed an event within cooldown, and emitted again after cooldown. I/Q and simulated feature histories are isolated. | Collect incident and recovery timelines. Measure event-level recall, false alerts per station-day, time to detection, and sensitivity to insufficient data. Validate delivery against the actual external Vector contract. |
 | **RQ5 — How can we obtain and validate labeled data?** | The pilot export has a verified checksum and label source categories. The raw pipeline has label templates, a spectrogram gallery, and gap reporting. Reviewer source is strongly associated with the recorded label in the pilot. | Independently human-review the provisional assistant labels and a shared sample across sources. Document agreement, adjudication, coverage, waveform provenance, and any observation-to-window labeling rules. |
 
 ## Synthetic performance measurements
@@ -43,3 +43,70 @@ Batching increased windows per second on this local workload. Network transport,
 - Screened compact RF columns within training partitions, added strict input and duplicate checks, and documented physical-site grouping and calendar boundary handling.
 - Regenerated the pilot and both sensitivity runs with exact split and feature manifests. Added performance scripts for Dask workers, FastAPI, and direct artifact inference.
 - Corrected the locked NumPy/Numba compatibility for MultiROCKET. CI now enforces the lock and runs Ruff, the CSV regressions, Dask parity, and model artifact checks on CPU.
+
+## Observation feature serving evaluation
+
+### Verified functionality
+
+RQ2 is supported by the locked export and reload workflow, artifact-bound input schema,
+and explicit decision threshold and score semantics. The preselected seed-42 XGBoost
+and Isolation Forest bundles reproduced the saved validation threshold and all 25
+held-out scores for their split. The API verified direct-score parity using fixtures
+and serves both models without an I/Q artifact. The full 63-observation pilot and both
+sensitivity runs reproduced all predictions, thresholds, and non-timing metrics.
+
+The loopback simulation provides preliminary RQ4 evidence for the mechanics of
+station aggregation. Two poor predictions and one acceptable prediction caused
+a local event at the configured threshold. A replay left the station count unchanged.
+A further poor prediction during cooldown updated history without a new alert. Another
+poor prediction after cooldown produced the second event. Simulated alerts use a
+dedicated SQLite database and observational pilot predictions are score-only.
+
+### Experimental performance
+
+The two serial ASGI runs used FastAPI `TestClient`, 100 calls after five warmups per
+case, batches of 16, and pre-encoded JSON. The feature workload used the first 16
+held-out observations from the verified dashboard CSV and preselected grouped split 42.
+The I/Q workload used the 64-sample synthetic fixture and its saved CPU XGBoost bundle.
+Direct calls start with ordered feature matrices or precomputed I/Q features. Feature
+requests include schema validation and JSON conversion with monitoring disabled.
+I/Q requests include feature extraction and writes to temporary SQLite.
+
+Measurements used an AMD Ryzen 9 9950X with 32 logical CPUs available, Linux
+7.0.0-43-generic x86-64 and Python 3.12.3. OpenMP, MKL, and OpenBLAS were limited
+to one thread and CUDA was disabled. Peak process RSS was 201.2 MiB for the combined
+XGBoost run and 179.8 MiB for the feature-only Isolation Forest run. These are
+whole-process high-water marks.
+
+| Workload | Items per call | p50 ms | p95 ms | Predictions/s |
+|---|---:|---:|---:|---:|
+| XGBoost features, direct single | 1 | 0.045 | 0.052 | 21,368 |
+| XGBoost features, direct batch | 16 | 0.050 | 0.057 | 301,128 |
+| XGBoost `/predict/features` | 1 | 0.641 | 0.902 | 1,504 |
+| XGBoost `/predict/features/batch` | 16 | 0.989 | 1.160 | 15,943 |
+| Isolation Forest features, direct single | 1 | 1.715 | 1.954 | 572 |
+| Isolation Forest features, direct batch | 16 | 1.727 | 1.919 | 9,113 |
+| Isolation Forest `/predict/features` | 1 | 2.423 | 2.662 | 407 |
+| Isolation Forest `/predict/features/batch` | 16 | 2.815 | 3.084 | 5,614 |
+| XGBoost I/Q, direct batch | 16 | 0.057 | 0.072 | 264,961 |
+| XGBoost `/predict` | 1 | 2.058 | 2.353 | 479 |
+| XGBoost `/predict/batch` | 16 | 22.125 | 24.994 | 709 |
+
+The benchmark records the data SHA-256, artifact IDs, manifest and payload hashes,
+library versions, and workload details. The Uvicorn loopback demo verified HTTP
+behavior separately. The timings above exclude socket transport and concurrent load.
+See [reproduction commands and report hashes](VERIFICATION.md#feature-serving-and-station-demo).
+
+### Scientific limitations and remaining work
+
+The 63-observation observational pilot has limited site, date, frequency, and reviewer
+coverage. XGBoost's probability estimate is uncalibrated, and Isolation Forest returns
+a signed anomaly score. The threshold and margin explain the classification rule.
+Feature attribution and calibrated uncertainty require separate evaluation. Repeat
+serving measurements with representative payloads, multiple clients, and target
+deployment hardware to assess scaling.
+
+Simulated station events verify the alert logic. Real-world alert utility requires
+independently reviewed incident and recovery timelines, event-level recall, false
+alerts per station-day, and time-to-detection estimates. External Vector authentication
+and payload contracts remain unverified.

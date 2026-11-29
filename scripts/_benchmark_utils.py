@@ -21,9 +21,18 @@ def positive(value: str) -> int:
 
 def machine() -> dict:
     affinity = getattr(os, "sched_getaffinity", None)
+    cpuinfo = Path("/proc/cpuinfo")
+    cpu_model = platform.processor()
+    if cpuinfo.is_file():
+        for line in cpuinfo.read_text().splitlines():
+            field, _, value = line.partition(":")
+            if field.strip() == "model name":
+                cpu_model = value.strip()
+                break
     return {
         "platform": platform.platform(),
         "processor": platform.processor(),
+        "cpu_model": cpu_model,
         "logical_cpus": os.cpu_count(),
         "available_cpus": len(affinity(0)) if affinity else os.cpu_count(),
         "python": platform.python_version(),
