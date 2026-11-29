@@ -57,6 +57,13 @@ def dispatch_pending_alerts(
             raise ValueError("A delivery token must be provided from an environment variable")
     with sqlite3.connect(db) as con:
         con.row_factory = sqlite3.Row
+        has_stream = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='monitor_stream'"
+        ).fetchone()
+        if confirm_send and has_stream and con.execute(
+            "SELECT 1 FROM monitor_stream WHERE name='simulated_features'"
+        ).fetchone():
+            raise ValueError("Simulated feature alerts are local only")
         _init_outbox(con)
         rows = con.execute("""SELECT a.* FROM alerts a
             LEFT JOIN alert_deliveries d ON a.id=d.alert_id AND d.destination=?

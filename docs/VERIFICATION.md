@@ -78,3 +78,76 @@ python scripts/benchmark_fastapi.py --data data/processed/research-audit-synthet
 ## Outstanding validation
 
 The real PSWS archive-to-window workflow, external Vector contract, GPU execution, concurrent serving, distributed preprocessing, and incident-level alert validity remain open.
+
+## Feature serving and station demo
+
+### Dependency and regression checks
+
+```bash
+uv sync --locked --offline --extra all --extra dev --cache-dir /tmp/rf-audit-uv-cache
+source .venv/bin/activate
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=''
+ruff check .
+python -m compileall -q src scripts tests
+python -m pytest -q
+python -m pytest -q tests/test_alerts_and_api.py tests/test_dashboard_csv.py \
+  tests/test_performance_benchmarks.py tests/test_enhancements.py
+git diff --check
+```
+
+The sync used the existing uv cache. Ruff, compileall, and diff checks passed. The
+full suite passed with **51 tests** and the focused suite with **29 tests**. Both
+reported Starlette's existing HTTPX TestClient deprecation warning. TestClient
+and the Uvicorn loopback demo needed local socket access beyond the sandbox.
+
+### Export and pilot parity
+
+Use the [pilot commands](CSV_PILOT_README.md) to regenerate the grouped manifest
+and verify the original CSV SHA-256. The validation run used the existing
+`results/research-audit/pilot/splits.json` and chose seed 42 before validating scores.
+
+```bash
+pilot_sha=bab5e32406813fa6154e6b0aa050409f6ce243e3881cfd2154e591e8dc208a67
+python scripts/benchmark_dashboard_csv.py --csv data/processed/training_dataset.csv \
+  --split-manifest results/research-audit/pilot/splits.json --split-seed 42 \
+  --dataset-sha256 "$pilot_sha" --export-model xgboost --out results/feature-api/pilot-xgb
+python scripts/benchmark_dashboard_csv.py --csv data/processed/training_dataset.csv \
+  --split-manifest results/research-audit/pilot/splits.json --split-seed 42 \
+  --dataset-sha256 "$pilot_sha" --export-model isolation_forest --out results/feature-api/pilot-if
+```
+
+Both exports reproduced the 25 held-out scores and the validation threshold in the
+saved seed-42 result. Rerunning the 20 grouped splits and the calendar evaluation for
+the full CSV, no-assistant-review subset, and 10 MHz subset gave identical prediction
+CSVs, split manifests, and XGBoost feature-gain files. Thresholds and non-timing metrics
+matched exactly in all three runs. The compared rerun files were written to separate
+local output directories.
+
+### Local API and performance commands
+
+```bash
+python scripts/demo_feature_api.py --out results/feature-api/demo-final
+python scripts/benchmark_fastapi.py \
+  --model results/research-audit/synthetic-models/seed-42/xgboost/artifact \
+  --data data/processed/research-audit-synthetic.npz \
+  --feature-model results/feature-api/pilot-xgb --feature-csv data/processed/training_dataset.csv \
+  --batch-size 16 --calls 100 --warmup 5 --out results/feature-api/fastapi-xgb.json
+python scripts/benchmark_fastapi.py \
+  --feature-model results/feature-api/pilot-if --feature-csv data/processed/training_dataset.csv \
+  --batch-size 16 --calls 100 --warmup 5 --out results/feature-api/fastapi-if.json
+python scripts/benchmark_dask.py --data data/processed/research-audit-synthetic.npz \
+  --workers 1 2 4 --repeats 5 --out results/feature-api/dask.json
+```
+
+The Uvicorn demo verified actual loopback requests. The final station history contained
+five distinct observations and two local events. Dask preprocessing reproduced the
+same feature hash in all three worker cases. The FastAPI benchmark used in-process
+TestClient with a separate temporary database for I/Q and disabled feature monitoring.
+See [measured results and scope](RESEARCH_PROGRESS.md#experimental-performance).
+
+| Local JSON report | SHA-256 |
+|---|---|
+| `demo-final/demo.json` | `550d66f513b649566b5e2fe0f774b5db756a6fff5a2209267735c203448c58ea` |
+| `fastapi-xgb.json` | `106c7cf3b760a117f378edf4ab845679f996b27765d896af4b428faee811f464` |
+| `fastapi-if.json` | `dbafa2f7f1746a8fc63f946d5b18417b3f50b7fa745284104fe44bb04d71dfc4` |
+| `dask.json` | `973a96fec5e304b5a47bd87b69d1b1106fc14bdf9fe46edc605ef78f4b44f652` |

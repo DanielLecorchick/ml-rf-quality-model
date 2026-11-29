@@ -94,7 +94,10 @@ def make_parser() -> argparse.ArgumentParser:
     pred.add_argument("--out", type=Path, required=True)
 
     serve = sub.add_parser("serve", help="Run local-only FastAPI prediction/alert service")
-    serve.add_argument("--model", type=Path, required=True, help="Directory with manifest.json")
+    serve.add_argument("--model", type=Path, help="Trusted I/Q bundle directory")
+    serve.add_argument("--feature-model", type=Path, help="Trusted dashboard CSV bundle directory")
+    serve.add_argument("--feature-alert-db", type=Path,
+                       help="Separate SQLite history for simulated feature predictions")
     serve.add_argument("--alert-db", type=Path, default=Path("results/local_alerts.sqlite"))
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--min-windows", type=int, default=5)
@@ -117,7 +120,8 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = make_parser().parse_args(argv)
+    parser = make_parser()
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(message)s")
     if args.command == "ingest":
@@ -247,7 +251,10 @@ def main(argv: list[str] | None = None) -> int:
                              poor_fraction=args.poor_fraction,
                              history_windows=args.history_windows,
                              cooldown_seconds=args.cooldown_seconds)
-        app = create_app(args.model, alert_db=args.alert_db, policy=policy)
+        if args.model is None and args.feature_model is None:
+            parser.error("serve requires --model or --feature-model")
+        app = create_app(args.model, alert_db=args.alert_db, policy=policy,
+                         feature_directory=args.feature_model, feature_alert_db=args.feature_alert_db)
         uvicorn.run(app, host="127.0.0.1", port=args.port)
         return 0
     if args.command == "alert-dispatch":

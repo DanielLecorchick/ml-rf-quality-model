@@ -27,19 +27,34 @@ class AlertPolicy:
 class LocalStationMonitor:
     """Idempotently store predictions and emit local alerts on sustained degradation."""
 
-    def __init__(self, path: Path, policy: AlertPolicy | None = None):
+    def __init__(self, path: Path, policy: AlertPolicy | None = None, *, stream: str = "iq"):
+        if stream not in {"iq", "simulated_features"}:
+            raise ValueError("Unknown station history stream")
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.policy = policy or AlertPolicy()
         self._lock = threading.Lock()
         with self._connect() as con:
-            con.executescript("""
+            con.execute("BEGIN IMMEDIATE")
+            legacy = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('observations','alerts')"
+            ).fetchone()
+            con.execute("CREATE TABLE IF NOT EXISTS monitor_stream "
+                        "(id INTEGER PRIMARY KEY CHECK (id=1), name TEXT NOT NULL)")
+            con.execute("INSERT OR IGNORE INTO monitor_stream VALUES (1, ?)",
+                        ("iq" if legacy else stream,))
+            if con.execute("SELECT name FROM monitor_stream WHERE id=1").fetchone()[0] != stream:
+                raise ValueError("Station history database belongs to a different prediction stream")
+            con.execute("""
                 CREATE TABLE IF NOT EXISTS observations (
                     id TEXT NOT NULL, station_id TEXT NOT NULL, timestamp TEXT NOT NULL,
                     score REAL NOT NULL, poor INTEGER NOT NULL CHECK (poor IN (0,1)),
                     PRIMARY KEY (station_id, id)
-                );
-                CREATE INDEX IF NOT EXISTS idx_station_observations ON observations(station_id, timestamp);
+                )
+            """)
+            con.execute("CREATE INDEX IF NOT EXISTS idx_station_observations "
+                        "ON observations(station_id, timestamp)")
+            con.execute("""
                 CREATE TABLE IF NOT EXISTS alerts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, station_id TEXT NOT NULL,
                     created_at TEXT NOT NULL, poor_fraction REAL NOT NULL,
@@ -62,12 +77,14 @@ class LocalStationMonitor:
         now = now.astimezone(timezone.utc)
         key = window_id or str(uuid.uuid4())
         with self._lock, self._connect() as con:
-            exists = con.execute("SELECT 1 FROM observations WHERE station_id=? AND id=?", (station_id, key)).fetchone()
-            if exists:
+            row = con.execute(
+                "INSERT INTO observations VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(station_id, id) DO NOTHING",
+                (key, station_id, now.isoformat(), float(score), int(poor)),
+            )
+            if row.rowcount == 0:
                 summary = self._summary(con, station_id)
                 return {**summary, "duplicate": True, "new_alert": None}
-            con.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?)",
-                        (key, station_id, now.isoformat(), float(score), int(poor)))
             summary = self._summary(con, station_id)
             p = self.policy
             new_alert = None
@@ -92,20 +109,33 @@ class LocalStationMonitor:
                                  "poor_fraction": summary["poor_fraction"]}
             return {**summary, "duplicate": False, "new_alert": new_alert}
 
-    def _summary(self, con: sqlite3.Connection, station_id: str) -> dict:
-        rows = con.execute("SELECT poor FROM observations WHERE station_id=? "
-                           "ORDER BY rowid DESC LIMIT ?",
-                           (station_id, self.policy.history_windows)).fetchall()
+    def _recent(self, con: sqlite3.Connection, station_id: str) -> list[dict]:
+        con.row_factory = sqlite3.Row
+        return [dict(row) for row in con.execute(
+            "SELECT id AS observation_id, timestamp, score, poor FROM observations "
+            "WHERE station_id=? ORDER BY rowid DESC LIMIT ?",
+            (station_id, self.policy.history_windows),
+        )]
+
+    def _summarize(self, station_id: str, rows: list[dict]) -> dict:
         n = len(rows)
+        poor = sum(row["poor"] for row in rows)
+        fraction = poor / n if n else 0.0
         return {"station_id": station_id, "history_count": n,
-                "poor_count": sum(row[0] for row in rows),
-                "poor_fraction": sum(row[0] for row in rows) / n if n else 0.0,
-                "flagged": n >= self.policy.min_windows and
-                           sum(row[0] for row in rows) / n >= self.policy.poor_fraction}
+                "poor_count": poor, "poor_fraction": fraction,
+                "flagged": n >= self.policy.min_windows and fraction >= self.policy.poor_fraction}
+
+    def _summary(self, con: sqlite3.Connection, station_id: str) -> dict:
+        return self._summarize(station_id, self._recent(con, station_id))
 
     def station(self, station_id: str) -> dict:
         with self._connect() as con:
             return self._summary(con, station_id)
+
+    def station_history(self, station_id: str) -> dict:
+        with self._connect() as con:
+            rows = self._recent(con, station_id)
+            return {**self._summarize(station_id, rows), "observations": rows}
 
     def alerts(self, limit: int = 100) -> list[dict]:
         if not 1 <= limit <= 500:
