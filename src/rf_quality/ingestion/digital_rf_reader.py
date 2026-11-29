@@ -6,10 +6,10 @@ A directory *above* ch0/ is the observation root; do not point at ch0 itself.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
-from pathlib import Path
 import re
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Iterator
 
 import numpy as np

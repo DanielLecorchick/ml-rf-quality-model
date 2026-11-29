@@ -5,8 +5,8 @@ archive entry paths, claimed sizes or symlinks, including nested archives.
 """
 from __future__ import annotations
 
-from pathlib import Path
 import zipfile
+from pathlib import Path
 
 from .psws_client import safe_unzip
 

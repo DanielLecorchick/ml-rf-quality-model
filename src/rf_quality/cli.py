@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .dataset import WindowDataset, assemble_windows
 from .experiments import run_experiments
-from .ingestion.psws_client import ObservationQuery, download_observations, safe_unzip, API_URL
+from .ingestion.psws_client import API_URL, ObservationQuery, download_observations
 from .labels import apply_labels, create_label_template
 from .models.adapters import AVAILABLE_MODELS
 from .synthetic import generate_synthetic
@@ -223,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "predict-file":
         import csv
+
         from .artifacts import load_model_bundle, predict_bundle
         ds = WindowDataset.load(args.data)
         model, manifest = load_model_bundle(args.model)
@@ -232,15 +233,16 @@ def main(argv: list[str] | None = None) -> int:
             writer = csv.writer(handle)
             writer.writerow(["window_id", "station_id", "predicted_label", "score"])
             for window_id, station, pred, score in zip(
-                ds.window_ids, ds.station_ids, scored.predicted, scored.score
+                ds.window_ids, ds.station_ids, scored.predicted, scored.score, strict=True
             ):
                 writer.writerow([window_id, station, int(pred), float(score)])
         print(f"Saved {len(scored.score)} scored observations to {args.out}")
         return 0
     if args.command == "serve":
+        import uvicorn
+
         from .alerts import AlertPolicy
         from .api import create_app
-        import uvicorn
         policy = AlertPolicy(min_windows=args.min_windows,
                              poor_fraction=args.poor_fraction,
                              history_windows=args.history_windows,
@@ -250,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "alert-dispatch":
         import os
+
         from .delivery import dispatch_pending_alerts
         report = dispatch_pending_alerts(
             args.alert_db, endpoint=args.endpoint,

@@ -8,9 +8,9 @@ No network requests happen unless the caller explicitly passes confirm_send=True
 """
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-import sqlite3
 from urllib.parse import urlparse
 
 import requests

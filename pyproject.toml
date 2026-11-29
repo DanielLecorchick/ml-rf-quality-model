@@ -9,7 +9,8 @@ description = "CS523 PSWS RF quality assessment: ingestion, feature extraction, 
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "numpy>=1.26,<3",
+    # aeon 1.6 requires Numba <0.64, which still uses APIs removed in NumPy 2.4.
+    "numpy>=1.26,<2.4",
     "scipy>=1.11",
     "scikit-learn>=1.4",
     "requests>=2.31",

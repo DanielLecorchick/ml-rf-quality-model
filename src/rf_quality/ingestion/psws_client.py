@@ -6,15 +6,15 @@ No authentication; server documents a 100-request/day limit.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
 import hashlib
 import json
 import logging
-from pathlib import Path
 import re
-from urllib.parse import urlencode
 import zipfile
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from urllib.parse import urlencode
 
 import requests
 from requests.adapters import HTTPAdapter

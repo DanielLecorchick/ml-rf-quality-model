@@ -69,13 +69,13 @@ def create_app(model_directory: Path, *, alert_db: Path = Path("results/local_al
         features = np.stack([extract_features(x) for x in signals])
         result = predict_bundle(model, manifest, signals, features, FEATURE_NAMES)
         output = []
-        for obs, score, pred in zip(observations, result.score, result.predicted):
+        for obs, score, pred in zip(observations, result.score, result.predicted, strict=True):
             station = monitor.record(obs.station_id, float(score), bool(pred), obs.window_id)
             output.append({"station_id": obs.station_id, "window_id": obs.window_id,
                            "quality": "poor" if pred else "acceptable", "poor_quality": bool(pred),
                            "score": float(score), "score_is_probability": result.is_probability,
                            "threshold": float(model.threshold),
-                           "features": {key: float(value) for key, value in zip(FEATURE_NAMES, features[len(output)])},
+                           "features": {key: float(value) for key, value in zip(FEATURE_NAMES, features[len(output)], strict=True)},
                            "confidence_score": (float(max(score, 1 - score))
                                                 if result.is_probability else None),
                            "confidence_calibrated": False,
