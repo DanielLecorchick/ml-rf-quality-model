@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import csv
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 import numpy as np
 from sklearn.metrics import (
-    accuracy_score, balanced_accuracy_score, average_precision_score,
-    confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score,
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
 )
 from sklearn.model_selection import GroupShuffleSplit
 
@@ -94,7 +100,7 @@ def benchmark(
         with (output_dir / f"{name}_predictions.csv").open("w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["window_id", "station_id", "true_label", "predicted_label", "score"])
-            for idx, pred, score in zip(test_idx, result.predicted, result.score):
+            for idx, pred, score in zip(test_idx, result.predicted, result.score, strict=True):
                 writer.writerow([data.window_ids[idx], data.station_ids[idx], data.labels[idx],
                                  int(pred), float(score)])
         (output_dir / f"{name}.json").write_text(json.dumps(report, indent=2) + "\n")

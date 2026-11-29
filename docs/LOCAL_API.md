@@ -3,8 +3,8 @@
 **The service is a local demo, not an operational safety or emergency system.**
 It never calls the external Vector API and does not send any alert outside the machine.
 
-Install dependencies with `uv pip install -e '.[all,dev]'` or at least `.[serve,xgboost,dev]`
-and `rf-quality train ...` first so that a trusted model artifact exists.
+Install serving and model dependencies with `uv sync --locked --extra serve --extra xgboost`.
+Run `rf-quality train ...` first to create a trusted window model artifact.
 
 Start on loopback only:
 
@@ -50,7 +50,7 @@ print(requests.post("http://127.0.0.1:8000/predict", json=payload, timeout=15).j
 ```
 
 Alert policy uses a sliding window of the latest `history_windows` station predictions and emits
-an event when at least `min_windows` exist and the predicted poor fraction is above
+an event when at least `min_windows` exist and the predicted poor fraction meets or exceeds
 `poor_fraction`. A cooldown suppresses repeated events. `window_id` deduplication is persisted
 in the local SQLite database; there are no webhooks, emails, or Vector integration.
 For a real deployment, add authentication, centralized data controls, independent alert validation,
@@ -65,4 +65,5 @@ without calibration data and an independent validation study.
 Optional `rf-quality alert-dispatch` examines the local SQLite alert outbox
 without making network requests by default. `--confirm-send` enables an opt-in
 generic HTTPS receiver. It is *not* a verified Vector protocol implementation.
-See the README for its command-line interface and safety requirements.
+Use `rf-quality alert-dispatch --help` for the interface. The verification guide shows
+how to measure local ASGI request latency and direct model throughput.

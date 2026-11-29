@@ -1,76 +1,29 @@
-# Reproducible evaluation workflow
+# Evaluation protocols
 
-## Splits
+The [dashboard CSV pilot](CSV_PILOT_README.md) classifies whole observations from exported RF summaries. The `rf-quality train` workflow below evaluates fixed-length windows from a `WindowDataset` NPZ. Report the prediction unit and split protocol with every result.
 
-`rf-quality train` now creates disjoint **training / validation / test** splits.
+## Window partitions
 
-- `--split-mode station` (default): all reviewed windows from a station belong to just one
-  partition. Requires enough labeled stations with both classes in all three partitions.
-- `--split-mode time`: within each station, use its earliest windows for training, middle windows
-  for validation, and latest windows for test. Requires `timestamps` in the NPZ; they are derived
-  from Digital RF sample indices and sample rate during `rf-quality build`. Use
-  `--embargo-seconds` to omit near-boundary windows when observations are correlated/overlapping.
+- `--split-mode station` (default) keeps each NPZ station ID in one partition. Canonicalize station IDs for co-located channels and station aliases before building the final training set.
+- `--split-mode time` partitions earlier, middle, and later labeled windows independently within each station. It requires window-start timestamps. Use `--embargo-seconds` at least as large as the window duration for overlapping windows, and longer when nearby windows or labels are correlated. For strong observation-level independence, keep related windows from one source observation on the same side of each cut when preparing the dataset.
+- Each partition must include both classes. The test and validation fractions default to 0.2 each. Unknown labels (`-1`) are excluded. The split manifest records seed, row IDs, station IDs, and class counts. Repeated seeds share windows and stations, so between-split variation is descriptive.
 
-`--validation-fraction` and `--test-fraction` default to 0.2 each. Unknown (-1) labels are omitted.
-The split JSON preserves window IDs, station IDs, class counts and seed. Even when using multiple
-seeds, **never use the test metrics to select hyperparameters or thresholds**. Treat the plotted
-seed-to-seed variation as uncertainty rather than an invitation to cherry-pick a split.
+## Model search and metrics
 
-## Model search / imbalance / threshold selection
+For each model, every configuration in `--grid-file configs/example_grid.json` is fitted on training. Validation chooses the configuration and threshold. The default objective is poor-class F1. Within a trial, tied thresholds are resolved by poor-class precision. Across trials, validation average precision breaks objective ties. The winner is scored on test. Other objectives are `balanced_accuracy` and `recall_at_precision` with `--min-precision`. Failure to achieve the required precision raises an error.
 
-The optional JSON `--grid-file configs/example_grid.json` maps model names to configurations.
-Each configuration is fitted on training windows and scored on validation windows; the best
-validation objective (F1 by default) wins, with validation average precision as tie-breaker.
-The validation set also chooses a decision threshold. Test windows are touched once for the
-winner. Alternatives: `--threshold-metric balanced_accuracy` or `recall_at_precision` with
-`--min-precision 0.8`. An unattainable precision requirement raises an error.
-
-Imbalance mitigation: XGBoost uses `scale_pos_weight` computed on training labels; InceptionTime
-uses weighted cross-entropy; MultiROCKET uses a balanced logistic regression estimator rather than
-the RidgeClassifierCV default (to obtain meaningful continuous scores). Isolation Forest and the
-convolutional autoencoder fit normal (acceptable) training windows only. Do not treat thresholds
-or anomaly scores as calibrated event probabilities.
-
-## Outputs
-
-```text
-results/<run>/
-  summary.csv / summary.json
-  aggregate.json / comparison.md / model_comparison.png
-  seed-42/
-    split.json
-    xgboost/
-      trials.json
-      metrics.json
-      test_predictions.csv
-      confusion_matrix.png
-      precision_recall.png
-      feature_importance.png
-      station_metrics.csv   # independent held-out station diagnostics
-      artifact/{manifest.json,model.json}
-    autoencoder/... (model.pt)
-    isolation_forest/... (model.joblib)
-```
-
-Synthetic data only verifies that the harness runs; it does not prove that the classifier can
-recognize RF observation defects. Real scientific performance requires reviewed PSWS labels,
-station coverage, and careful separation of true geophysical events from equipment faults.
-
-## Example
+Poor quality is the positive class. The outputs include precision, recall, F1, accuracy, balanced accuracy, average precision (AP), ROC AUC, and a confusion matrix. Precision, recall, and F1 use the selected cutoff. AP uses the ranking of continuous scores. Balanced accuracy averages per-class recall. Compare AP alongside the prevalence of poor observations and report class support. XGBoost and InceptionTime use training class weights, and MultiROCKET uses a balanced logistic head by default. Isolation Forest and the autoencoder fit acceptable training windows only. Anomaly scores and uncalibrated classifier outputs should be interpreted using their validation threshold and score semantics.
 
 ```bash
-rf-quality synthetic --out data/processed/synthetic.npz
-rf-quality train --data data/processed/synthetic.npz \
-  --models xgboost isolation_forest autoencoder --epochs 2 \
-  --seeds 42 43 44 --out results/synthetic-validation
-
-# More expensive search:
-rf-quality train --data data/processed/psws_labeled.npz \
-  --models all --split-mode station --grid-file configs/example_grid.json \
-  --seeds 42 43 --out results/psws-experiments
+rf-quality train --data data/processed/psws_labeled.npz --models all --strict \
+  --split-mode station --grid-file configs/example_grid.json --seeds 42 43 \
+  --out results/psws-windows
 ```
 
-Per-model `station_metrics.csv` contains test-set accuracy, precision/recall,
-confusion counts and mean score per held-out station. Stations with only one
-observed class retain their confusion counts; avoid over-interpreting F1 for
-small or single-class station subsets.
+## Outputs and diagnostics
+
+- Run-level `summary.csv`, `summary.json`, `aggregate.json`, `comparison.md`, `model_comparison.png`, and `run_provenance.json` from the CLI.
+- Each seed has `split.json`. Each trained model has `trials.json`, `metrics.json`, `test_predictions.csv`, confusion and precision-recall plots, and a model bundle unless disabled. Tree feature importance is emitted where available. `predict_ms_per_window` is model scoring time divided by the test window count.
+- Per-model `station_metrics.csv` contains held-out window counts, scores, precision, recall, F1, accuracy, and confusion counts by station. Use support and confusion counts for small or single-class stations. These diagnostics evaluate window classification and leave station-level event detection for an incident-labeled study.
+
+See [verification](VERIFICATION.md) for synthetic harness checks. Scientific evaluation requires reviewed PSWS observations, independently sampled sites and dates, and matched raw data.

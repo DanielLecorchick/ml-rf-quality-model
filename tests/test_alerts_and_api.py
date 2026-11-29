@@ -30,6 +30,7 @@ def test_local_alerts_dedupe_and_cooldown(tmp_path):
 def test_api_model_info_and_iq_predictions(tmp_path):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
+
     from rf_quality.api import create_app
     data = generate_synthetic(stations=5, per_station=8, length=64)
     model = XGBoostRF(seed=1, n_estimators=5)

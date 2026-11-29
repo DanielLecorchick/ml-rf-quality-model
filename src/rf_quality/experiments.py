@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import time
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from sklearn.metrics import (
-    accuracy_score, average_precision_score, balanced_accuracy_score, confusion_matrix,
-    f1_score, precision_recall_curve, precision_score, recall_score, roc_auc_score,
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
 )
 from sklearn.model_selection import GroupShuffleSplit
 
@@ -323,7 +330,7 @@ def run_experiments(
             _csv(model_root / "test_predictions.csv", [
                 {"window_id": str(data.window_ids[i]), "station_id": str(data.station_ids[i]),
                  "true_label": int(data.labels[i]), "predicted_label": int(s >= fitted.threshold),
-                 "score": float(s)} for i, s in zip(split.test, test_scores)
+                 "score": float(s)} for i, s in zip(split.test, test_scores, strict=True)
             ], ["window_id", "station_id", "true_label", "predicted_label", "score"])
             # Station-level diagnostics are important for identifying site-specific
             # failure modes; some held-out stations have only one labeled class.

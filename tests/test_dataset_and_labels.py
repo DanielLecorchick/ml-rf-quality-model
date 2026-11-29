@@ -1,11 +1,12 @@
 import csv
+
 import numpy as np
 import pytest
 
 from rf_quality.dataset import WindowDataset
 from rf_quality.evaluation import station_disjoint_split
 from rf_quality.features import FEATURE_NAMES, extract_features
-from rf_quality.labels import create_label_template, apply_labels
+from rf_quality.labels import apply_labels, create_label_template
 from rf_quality.synthetic import generate_synthetic
 
 
@@ -62,3 +63,20 @@ def test_unlabeled_data_rejected_by_evaluator():
     ds.labels[:] = -1
     with pytest.raises(ValueError, match="Need >=3 stations"):
         station_disjoint_split(ds)
+
+
+def test_dask_feature_workers_match_serial():
+    import pytest
+
+    from rf_quality.dataset import assemble_windows
+
+    pytest.importorskip("dask")
+    windows = [np.full((2, 64), value, dtype=np.float32) for value in range(4)]
+    metadata = dict(
+        station_ids=["station"] * 4,
+        observation_ids=["observation"] * 4,
+        window_ids=[str(i) for i in range(4)],
+    )
+    serial = assemble_windows(windows, **metadata)
+    parallel = assemble_windows(windows, **metadata, feature_workers=2)
+    np.testing.assert_array_equal(serial.features, parallel.features)

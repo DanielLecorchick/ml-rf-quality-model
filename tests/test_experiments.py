@@ -3,9 +3,10 @@ import json
 import numpy as np
 import pytest
 
-from rf_quality.artifacts import load_model_bundle, predict_bundle
+from rf_quality.artifacts import load_model_bundle, predict_bundle, save_model_bundle
 from rf_quality.dataset import WindowDataset
 from rf_quality.experiments import choose_threshold, run_experiments, split_dataset
+from rf_quality.models.adapters import MultiRocketRF
 from rf_quality.synthetic import generate_synthetic
 
 
@@ -81,3 +82,19 @@ def test_legacy_npz_without_timestamps_loads(tmp_path):
     data.timestamps = None
     loaded = WindowDataset.load(data.save(tmp_path / "legacy.npz"))
     assert loaded.timestamps is None
+
+
+def test_multirocket_roundtrip_with_locked_numba_and_numpy(tmp_path):
+    pytest.importorskip("aeon")
+    data = generate_synthetic(stations=3, per_station=8, length=64)
+    model = MultiRocketRF(seed=42, kernels=100)
+    model.fit(data.signals, data.features, data.labels)
+    scores = model.score(data.signals[:2], data.features[:2])
+    bundle = save_model_bundle(
+        model, "multirocket", data, tmp_path / "rocket", seed=42, parameters={"kernels": 100}
+    )
+    restored, manifest = load_model_bundle(bundle)
+    prediction = predict_bundle(
+        restored, manifest, data.signals[:2], data.features[:2], data.feature_names
+    )
+    np.testing.assert_allclose(prediction.score, scores)

@@ -5,7 +5,7 @@ Synthetic labels are NOT scientific ground truth for PSWS observations.
 
 import numpy as np
 
-from .dataset import assemble_windows, WindowDataset
+from .dataset import WindowDataset, assemble_windows
 
 
 def generate_synthetic(*, stations: int = 8, per_station: int = 36,

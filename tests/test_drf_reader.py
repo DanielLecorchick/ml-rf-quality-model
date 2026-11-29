@@ -1,9 +1,12 @@
 import sys
 import types
+
 import numpy as np
 
 from rf_quality.ingestion.digital_rf_reader import (
-    find_observation_roots, iter_drf_windows, sample_rate,
+    find_observation_roots,
+    iter_drf_windows,
+    sample_rate,
 )
 
 

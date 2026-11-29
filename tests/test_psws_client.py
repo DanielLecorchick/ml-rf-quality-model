@@ -1,7 +1,6 @@
-from io import BytesIO
 import json
-from pathlib import Path
 import zipfile
+from io import BytesIO
 
 import pytest
 

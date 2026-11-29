@@ -1,104 +1,83 @@
-# PSWS RF observation quality — preliminary tabular pilot
+# PSWS dashboard CSV pilot results
 
-**Study scope:** 63 labeled station-day observations, 14 stations / 12 grouped sites.
-**Important:** This is a small, selected and partially AI-reviewed dataset. Scores are exploratory; the results are not a production-ready estimate for the PSWS network.
+The project export contains 63 reviewed observations dated October 1–6, 2026, across 14 station names grouped into 12 sites. Labels identify 34 usable and 29 poor observations. The dashboard supplied 127 recognized RF summary columns with zero missing feature cells. The compact screen considered 27 columns and retained 21–24 per training split. Neither the underlying waveform feature derivation nor the reviewer decisions were independently validated in this audit. See [input checksum, methods, and exact rerun commands](CSV_PILOT_README.md).
 
-## Data and methodology
-- Original CSV SHA-256: `bab5e32406813fa6154e6b0aa050409f6ce243e3881cfd2154e591e8dc208a67`.
-- 127 preaggregated RF features, 105 nonconstant; 24 compact mean/worst features used by all tabular models.
-- Internal label is `poor=1` (`target_usable=0`). No station/ID/date/label/reviewer/notes used as model inputs.
-- All KD1LE frequency nodes kept in the same site group. Random seed and exact IDs of train/validation/test stored in `splits.json`.
-- Twenty prespecified seeds (or supplied count); 3-way held-out-site splits require both classes in each partition. No test-based threshold tuning.
-- Dummy majority (reference), balanced logistic (simple supervised), XGBoost (nonlinear supervised), and Isolation Forest (normal-only training) compared.
-- Raw-I/Q time-series models cannot be honestly fitted from aggregated CSV statistics. They require matched raw recordings and the existing NPZ path.
+The v1 figures summarize the full reviewed PSWS dashboard export, feature version `sqa-0.1`, with SHA-256 `bab5e32406813fa6154e6b0aa050409f6ce243e3881cfd2154e591e8dc208a67`. The first benchmark command in the pilot guide regenerates all three PNGs. See the [project README](../README.md) for the full workflow and the [research progress report](RESEARCH_PROGRESS.md#synthetic-performance-measurements) for measurements on generated I/Q windows.
 
-## Research question RQ1: Can quality be learned?
-Observed held-out-site metrics (mean ± between-split standard deviation; *not* independent confidence intervals):
+## Held-out sites
 
-| Model | Poor-quality F1 | Average precision | Poor-quality recall | Balanced accuracy | Mean fit seconds |
+Means and between-split standard deviations below are from 20 runs with seeds 42–61. The poor-quality class is positive. AP is average precision. Each test split held out three sites and contained 10–26 observations, including 2–21 poor observations. Repeated splits share sites and observations, so the standard deviations describe variability and cannot serve as independent confidence intervals.
+
+| Model | Precision | Recall | F1 ± SD | AP ± SD | Balanced accuracy |
 |---|---:|---:|---:|---:|---:|
-| majority | 0.146 ± 0.253 | 0.527 | 0.300 | 0.500 | 0.000 |
-| logistic | 0.445 ± 0.267 | 0.625 | 0.583 | 0.468 | 0.048 |
-| xgboost | 0.427 ± 0.258 | 0.646 | 0.515 | 0.511 | 0.062 |
-| isolation_forest | 0.548 ± 0.266 | 0.667 | 0.686 | 0.542 | 0.195 |
+| Majority | 0.103 | 0.300 | 0.146 ± 0.253 | 0.527 ± 0.231 | 0.500 |
+| Balanced logistic regression | 0.412 | 0.583 | 0.445 ± 0.267 | 0.625 ± 0.234 | 0.468 |
+| XGBoost | 0.510 | 0.587 | 0.487 ± 0.281 | 0.626 ± 0.234 | 0.556 |
+| Isolation Forest | 0.569 | 0.724 | 0.591 ± 0.232 | 0.681 ± 0.175 | 0.557 |
 
-![Held-out-site F1](station_holdout_f1.png)
-The differences above are preliminary. Multiple seeds change which sites are held out and do not prove future-station generalization.
+![F1 scores across 20 held-out-site splits, with means and standard deviations](figures/csv-pilot-v1/station_holdout_f1.png)
 
-## Additional chronological check (site overlap allowed)
-Train Oct 1–3; validation Oct 4; test Oct 5–6. Different from held-out-site evaluation; tests within-station future dates.
+**Figure 1.** Poor-class F1 (unitless) for each split, with means and one between-split standard deviation. The symmetric majority error bar extends below the score's zero bound. The 20 seeds (42–61) partitioned 63 observations from 12 physical sites with disjoint training, validation, and test sites. Each test used 3 sites and 10–26 observations. Feature screening used only training rows and learned cutoffs were selected on validation. Points are offset horizontally for readability.
 
-| Model | Poor-quality F1 | Average precision | Balanced accuracy | Test observations |
-|---|---:|---:|---:|---:|
-| majority | 0.000 | 0.667 | 0.500 | 12 |
-| logistic | 0.615 | 0.824 | 0.625 | 12 |
-| xgboost | 0.714 | 0.890 | 0.688 | 12 |
-| isolation_forest | 0.889 | 0.975 | 0.750 | 12 |
+Isolation Forest had the highest mean F1 and AP. Its F1 ranged from 0.182 to 0.913 across the splits, and mean balanced accuracy was 0.557. This variability and the concentrated label distribution prevent a reliable estimate for a new PSWS site.
 
-## RQ3: most predictive numerical features
-XGBoost training-set-derived feature importance (averaged over held-out-site splits). Rankings are **not causal** and can be unstable with highly correlated features.
+## Chronological check
 
-![Feature importance](xgboost_importance.png)
+The window of dates was divided into October 1–3 for training (39 observations), October 4 for validation (12), and October 5–6 for test (12, including 8 poor). Existing sites recur across partitions, and no observation crossed either split boundary under the half-open interval convention.
 
-## RQ5: labeled data and provenance
-- Usable: 34; not usable: 29.
-- Assistant-review labels: 9/9 usable. This non-random source imbalance is a known limitation and should be human-reviewed for the final test set.
-- Most KD1LE node observations are poor across repeated dates; identity was excluded from model inputs and its nodes grouped in held-out evaluation.
+| Model | Precision | Recall | F1 | AP | Balanced accuracy |
+|---|---:|---:|---:|---:|---:|
+| Majority | 0.000 | 0.000 | 0.000 | 0.667 | 0.500 |
+| Balanced logistic regression | 0.800 | 0.500 | 0.615 | 0.824 | 0.625 |
+| XGBoost | 0.833 | 0.625 | 0.714 | 0.879 | 0.688 |
+| Isolation Forest | 0.800 | 1.000 | 0.889 | 0.975 | 0.750 |
 
-![Label sources](label_sources.png)
+The three learned models scored higher on this particular chronological test in both F1 and AP. This comparison combines a different test composition, shared sites, and a single short calendar holdout. It does not isolate the effect of allowing site overlap. The chronological majority AP of 0.667 is the poor-class prevalence for its constant ranking.
 
-## RQ2/RQ4: API, scalability, alerts
-- Current ml-rf-quality-model repository provides saved-model FastAPI and local SQLite station alerts. A live Vector contract is not yet verified.
-- This pilot measures training latency, not Dask throughput or online request latency. Those require a separate benchmark and real input windows.
+## RF feature importance
 
-## Caveats and next experiments
-1. Obtain raw Digital RF/HDF5 for these exact observation IDs and create I/Q windows, then train native InceptionTime, MultiROCKET and the convolutional autoencoder.
-2. Human-audit the assistant-review positives and establish a separately reviewed test set from new dates/sites.
-3. Compare with a reduced-feature ablation, and check labels against acquisition gaps and instrument calibration.
-4. Compare test-set results by station and defect type; collect many more representative stations and dates.
-5. Benchmark Dask scaling and FastAPI latency using real waveforms before any operational alerting.
+Mean normalized XGBoost gain from the 20 site-holdout training fits, with zero contribution for omitted features:
 
-**Do not use these pilot results as definitive scientific evidence or quote them without their small-data and provenance caveats.**
+| Observation-level RF summary | Mean gain |
+|---|---:|
+| Noise PSD in native units per Hz, mean | 0.0959 |
+| Baseband peak frequency, mean | 0.0817 |
+| Peak amplitude in native units, mean | 0.0789 |
+| Crest factor in dB, mean | 0.0727 |
+| Mean-component power fraction, mean | 0.0701 |
 
-## Sensitivity analyses: reviewer provenance and frequency
+![Twelve highest mean normalized gain values from held-out-site XGBoost training fits](figures/csv-pilot-v1/xgboost_importance.png)
 
-The following mean held-out-site F1 values were computed with the same 20-seed
-protocol. They are **not** statistical confidence intervals; the resulting test
-folds are small and correlated across repeated random splits.
+**Figure 2.** Mean normalized XGBoost gain (unitless) for the top 12 RF summaries across the 20 training fits from Figure 1. The training sets came from the same pool of 63 observations. Features omitted from a fit contribute zero for that split. Input units are shown where applicable and retain the dashboard's native reference.
 
-| Evaluation population | Rows | Isolation Forest F1 | XGBoost F1 | Logistic F1 |
-|---|---:|---:|---:|---:|
-| All reviewed records | 63 | 0.548 | 0.427 | 0.445 |
-| Excluding 9 assistant-review records | 54 | 0.602 | 0.511 | 0.407 |
-| 10 MHz observations only | 48 | 0.509 | 0.191 | 0.262 |
+These rankings describe tree usage in the training fits. Correlated summaries can substitute for each other, and received signal characteristics may encode receiver, band, or propagation differences. Gain does not establish causality or explain individual API predictions.
 
-Important confounder: the original data contains **5/5 nonusable 5 MHz**
-records and **10/10 nonusable 15 MHz** records; 10 MHz has 14 nonusable and
-34 usable. The input feature vectors exclude the `frequency` metadata, but
-features can still encode frequency/site-specific differences.
-This means the held-out-site generalization is not yet robust, and class
-differences might reflect this particular sample's coverage rather than general
-receiver data quality. A frequency-controlled evaluation is required.
+## Site, frequency, and review source
 
-## Unanswered items from the original proposal
+KD1LE contributed 15 poor observations across three frequency nodes, all kept together. The 5 MHz and 15 MHz strata contain only poor observations (5 and 10, respectively). At 10 MHz there were 14 poor and 34 usable observations. Frequency and station metadata are excluded, but RF summaries can still encode both. The site map follows known dashboard grouping and has no independent physical-site registry.
 
-- **RQ1:** The dataset permits preliminary tabular modeling, but performance
-  on new sites is variable and cannot establish reliable generalization.
-- **RQ2:** The existing prediction API and model artifacts need actual
-  end-to-end latency and reproducibility evaluation for these observation IDs.
-- **RQ3:** The reported feature ranking is exploratory and can change with
-  grouping, feature family selection, and reviewer labels.
-- **RQ4:** Station alerting exists locally, but the actual Vector API has not
-  been validated or used.
-- **RQ5:** A useful pilot dataset now exists, but 9 reviews are assistant-sourced,
-  16 are human-retained, and the labels are highly structured by station/frequency.
-  Expert second-review and additional station-day diversity are the priorities.
+| Review source | Usable | Poor |
+|---|---:|---:|
+| Human | 9 | 29 |
+| Human-retained | 16 | 0 |
+| Assistant-review | 9 | 0 |
 
-## Follow-up requirements to evaluate all five models fairly
+![Counts of usable and poor observations by review source](figures/csv-pilot-v1/label_sources.png)
 
-The CNN, MultiROCKET, and convolutional autoencoder consume fixed-length raw
-I/Q arrays `(n_windows, 2, n_samples)`. This CSV contains per-*observation*
-aggregated metrics and no raw waveforms; it cannot be transformed into a truthful
-raw-window benchmark. Obtain the Digital RF/HDF5 recordings matching the
-`observation_id` values, and define how the observation-level labels propagate
-to windows (possibly weak labels, not automatic truth for each window).
+**Figure 3.** Recorded label counts across the whole export before splitting (63 observations). Human review contributed 38 observations, human-retained labels 16, and assistant review 9. All 29 poor labels came from the human review category.
+
+Assistant-reviewed rows and human-retained rows are all usable in this export. Differences in the sampled cases prevent an estimate of reviewer agreement. The sensitivity runs regroup and resplit the resulting subsets using the same seed sequence, so their scores are descriptive comparisons.
+
+| Population | Rows | Majority F1 | Logistic F1 | XGBoost F1 | Isolation Forest F1 |
+|---|---:|---:|---:|---:|---:|
+| All reviewed | 63 | 0.146 | 0.445 | 0.487 | 0.591 |
+| Excluding assistant-review | 54 | 0.219 | 0.407 | 0.462 | 0.621 |
+| 10 MHz only | 48 | 0.000 | 0.262 | 0.218 | 0.429 |
+
+Removing assistant-reviewed rows changes the pool of usable examples. Restricting to 10 MHz lowers mean F1 for the learned models while also changing sample size and site composition. The remaining scientific gaps are a frequency-balanced, independently human-reviewed test set, matched I/Q with a validated window-label policy, and independent multi-day incident timelines for alerts. See [research progress](RESEARCH_PROGRESS.md).
+
+## Audit change to the previous benchmark
+
+The previous script screened for nonconstant features using the entire export. It and the audited script were rerun in the same locked environment. The exact site split memberships matched. Moving the screen into training changed primary mean holdout F1 from 0.548 to 0.591 for Isolation Forest and 0.485 to 0.487 for XGBoost. Mean AP changed from 0.667 to 0.681 and 0.625 to 0.626, respectively. Logistic regression, majority, and all chronological metrics matched. Feature availability changes the feature sampling used by trees. This is a methodology correction, and the score changes do not establish a scientific improvement. The earlier write-up used different dependency versions, so its original XGBoost value is distinct from this same-environment comparison.
+
+Reference rerun used Python 3.12.3, NumPy 2.3.5, pandas 3.0.6, scikit-learn 1.7.2, and XGBoost 3.4.1. Output directories retain full precision, split IDs, and source/dependency hashes. See [verification](VERIFICATION.md).

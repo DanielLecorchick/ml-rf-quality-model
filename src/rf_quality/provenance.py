@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-from importlib.metadata import PackageNotFoundError, version
 import json
 import platform
-from pathlib import Path
 import subprocess
 import sys
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
 
 def sha256_file(path: Path) -> str:

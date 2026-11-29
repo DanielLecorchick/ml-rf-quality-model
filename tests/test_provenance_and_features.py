@@ -1,4 +1,5 @@
 import json
+
 import numpy as np
 
 from rf_quality.features import FEATURE_NAMES, extract_features
