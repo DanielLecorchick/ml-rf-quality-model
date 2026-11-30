@@ -6,17 +6,21 @@ from pathlib import Path
 import numpy as np
 
 from .dataset import WindowDataset
+from .provenance import sha256_float32
 
 
 def create_label_template(data: WindowDataset, csv_path: Path) -> None:
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     with csv_path.open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["window_id", "station_id", "observation_id", "label", "reviewer_notes"])
-        for id_, station, obs, label in zip(
-            data.window_ids, data.station_ids, data.observation_ids, data.labels, strict=True
+        writer.writerow(["window_id", "station_id", "observation_id", "label", "reviewer_notes",
+                         "reason", "reviewer", "reviewed_at_utc", "iq_sha256"])
+        for id_, station, obs, label, iq in zip(
+            data.window_ids, data.station_ids, data.observation_ids, data.labels, data.signals,
+            strict=True,
         ):
-            writer.writerow([id_, station, obs, "" if label == -1 else label, ""])
+            writer.writerow([id_, station, obs, "" if label == -1 else label, "", "", "", "",
+                             sha256_float32(iq)])
 
 
 def apply_labels(data: WindowDataset, csv_path: Path) -> WindowDataset:

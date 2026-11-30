@@ -12,11 +12,11 @@ Use poor quality for a defect that compromises the intended analysis, such as su
 
 ## Window review
 
-Run `rf-quality review-gallery --data data/processed/psws.npz --out data/review`, open `data/review/index.html`, and export `review.csv`. The gallery samples stations in round-robin order using a seed. For a spreadsheet workflow, use `rf-quality label-template`. Merge via `rf-quality apply-labels` using `window_id`. Blank entries leave the previous label intact, so start from the unlabeled NPZ when re-adjudicating ambiguous windows. Keep reviewer identity, timestamps, rationale and source references with the review records.
+Run `rf-quality review-gallery --data data/processed/psws.npz --out data/review`, open `data/review/index.html`, and export `review.csv`. The gallery samples stations in round-robin order using a seed. For a spreadsheet workflow, use `rf-quality label-template`. In the [audited PSWS workflow](PSWS_INGESTION.md), pass the completed CSV to `psws-build --reviews` to verify the window identity, I/Q checksum, reviewer, UTC time and rationale against the source data. For existing datasets, `rf-quality apply-labels` merges using `window_id`. Blank entries in that command leave the previous label intact, so start from the unlabeled NPZ when re-adjudicating ambiguous windows.
 
 ## Independent validation
 
 - Sample across site, frequency, date, and defect type, and reserve an independently reviewed final test set. Preserve raw review decisions before adjudication.
 - Have at least two human reviewers independently label a common subset and the final test set. Record agreement, disagreement, ambiguous cases, and adjudication. Keep reviewer provenance and rationale available for audit.
 - Treat assistant-reviewed labels as provisional. Retain their provenance and send them for independent human adjudication. Measure agreement on the same observations to compare label sources.
-- Define a policy for propagating a dashboard observation decision to windows. Review a sample of constituent windows before using observation labels as weak window labels. Record missing intervals separately because the build pipeline omits unreadable windows.
+- Apply decisions to the individual windows reviewed. Preserve dashboard observation labels and acquisition gaps in the audit record.

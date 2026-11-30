@@ -38,7 +38,7 @@ Digital RF, aeon, PyTorch, Dask, and FastAPI are optional extras. See [reproduci
 
 ## Dataset acquisition and preparation
 
-For the CSV pilot, obtain the reviewed `training_dataset.csv` export from the project team and check its SHA-256. For window experiments, use matching PSWS archives and retain their download manifests.
+For the CSV pilot, obtain the reviewed `training_dataset.csv` export from the project team and check its SHA-256. The [PSWS ingestion audit](docs/PSWS_INGESTION.md) reproduces the verified W7LUX recording build, dashboard reconciliation, window review and quality-control reports.
 
 ```bash
 source .venv/bin/activate
@@ -48,7 +48,7 @@ rf-quality build --root data/extracted --out data/processed/psws.npz --seconds 6
 rf-quality review-gallery --data data/processed/psws.npz --out data/review
 ```
 
-The dry run only prints the request. The download example may require a station/date range with available archives. `build` discovers Digital RF channel directories, creates unlabeled windows, and writes `psws_gaps.csv` for missing or unreadable windows. Use `--feature-workers 4` for threaded Dask feature extraction with the `dask` extra. Open `data/review/index.html` locally to review and export labels. See [annotation guidelines](docs/ANNOTATION_GUIDELINES.md).
+The dry run prints the request. `build` discovers extracted Digital RF channel directories, creates unlabeled windows, and writes `psws_gaps.csv` for missing or unreadable windows. `psws-build` starts from ZIPs and records source identity, dataset checksums and review provenance. Use `--feature-workers 4` for threaded Dask feature extraction with the `dask` extra. Open `data/review/index.html` locally to review and export labels. See [annotation guidelines](docs/ANNOTATION_GUIDELINES.md).
 
 ## CSV feature-based evaluation
 
@@ -101,5 +101,5 @@ uv run --locked --no-sync python -m pytest -q
 ## Known limitations and remaining work
 
 - The dashboard pilot spans six days and has imbalanced frequency, station, and reviewer coverage. Generalization to new sites needs a larger independently reviewed test set.
-- Raw PSWS waveforms matched to reviewed pilot observations and window-level labels are still needed to compare the five window models scientifically.
+- The ingestion audit reconciled one PSWS recording to the dashboard and generated 1,435 windows. Direct window reviews and more matched sites are needed to compare the five window models scientifically.
 - Production load, GPU execution, persistent station incident detection, and the external Vector contract remain unverified in this audit.

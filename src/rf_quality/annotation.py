@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .dataset import WindowDataset
+from .provenance import sha256_float32
 
 
 def select_review_indices(ds: WindowDataset, max_windows: int, seed: int = 42) -> list[int]:
@@ -87,11 +88,12 @@ def build_review_gallery(ds: WindowDataset, output: Path, *, max_windows: int = 
             "station_id": str(ds.station_ids[idx]),
             "observation_id": str(ds.observation_ids[idx]),
             "timestamp_utc_seconds": (None if ds.timestamps is None else float(ds.timestamps[idx])),
+            "iq_sha256": sha256_float32(ds.signals[idx]),
             "initial_label": (None if ds.labels[idx] == -1 else int(ds.labels[idx])),
             "plot": "plots/" + name,
         })
     (output / "review_manifest.json").write_text(json.dumps(entries, indent=2) + "\n")
-    dataset_id = hashlib.sha256("|".join(map(str, ds.window_ids)).encode()).hexdigest()[:16]
+    dataset_id = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()[:16]
     cards = []
     for n, entry in enumerate(entries):
         title = html.escape(entry["station_id"] + " — " + entry["window_id"])
@@ -167,9 +169,12 @@ document.getElementById('reviewer').addEventListener('input', collect);
 function csv(x){const v=String(x??'');return '"'+v.replaceAll('"','""')+'"';}
 document.getElementById('export').addEventListener('click', () => {
  collect();
- const rows = [['window_id','station_id','observation_id','label','reviewer_notes','reason','reviewer']];
+ const rows = [['window_id','station_id','observation_id','label','reviewer_notes','reason',
+                'reviewer','reviewed_at_utc','iq_sha256']];
+ const exportedAt = new Date().toISOString();
  entries.forEach(e => {const v=saved[e.window_id] || {};
-  rows.push([e.window_id,e.station_id,e.observation_id,v.label || '',v.notes || '',v.reason || '',saved.__reviewer || '']);});
+  rows.push([e.window_id,e.station_id,e.observation_id,v.label || '',v.notes || '',v.reason || '',
+             saved.__reviewer || '',v.label ? exportedAt : '',e.iq_sha256]);});
  const file = new Blob([rows.map(r=>r.map(csv).join(',')).join('\r\n')+'\r\n'],{type:'text/csv'});
  const url = URL.createObjectURL(file);const link=document.createElement('a');link.href=url;
  link.download='review.csv';link.click();URL.revokeObjectURL(url);
