@@ -14,6 +14,8 @@ CS523 Team 4 studies whether RF data from the PSWS Grape Digital RF network is s
 
 See [research progress](docs/RESEARCH_PROGRESS.md) for evidence and open work. The [CSV pilot study](docs/CSV_PILOT_STUDY.md) has figures from reviewed PSWS observations, and the [synthetic performance results](docs/RESEARCH_PROGRESS.md#synthetic-performance-measurements) describe local preprocessing and serving.
 
+The [model diagnostics and scalability report](docs/MODEL_EVALUATION_AND_SCALABILITY.md) covers held-out-site errors, paired RF feature ablations, and threaded Dask timings on the verified W7LUX recording.
+
 ## Architecture and model selection
 
 | Workflow | Model | Input and fit |

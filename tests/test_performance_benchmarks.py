@@ -61,23 +61,55 @@ def assert_rss(value):
 def test_benchmark_dask_cli(benchmark_input, tmp_path):
     pytest.importorskip("dask")
     data, path = benchmark_input
+    figure = tmp_path / "dask.png"
     report = run_benchmark(
         "benchmark_dask.py", path, tmp_path / "reports" / "dask.json",
-        "--windows", "3", "--workers", "1", "2", "--repeats", "2",
+        "--windows", "3", "--repeats", "2", "--figure", str(figure),
     )
     assert report["warmup_calls_per_case"] == 1
     assert report["packages"]["scipy"]
-    serial, threaded = report["cases"]
+    assert report["feature_parity_across_cases"]
+    assert figure.stat().st_size > 0
+    serial, *threaded = report["cases"]
     assert (serial["workers"], serial["scheduler"], serial["dask_version"]) == (1, "serial", None)
-    assert (threaded["workers"], threaded["scheduler"]) == (2, "dask-threads")
-    assert threaded["dask_version"]
+    assert [row["workers"] for row in threaded] == [2, 4, 8]
+    assert all(row["scheduler"] == "dask-threads" and row["dask_version"] for row in threaded)
     expected_features = hashlib.sha256(data.features[:3].tobytes()).hexdigest()
-    for case in (serial, threaded):
+    for case in report["cases"]:
         assert case["dataset_origin"] == "synthetic"
         assert case["signal_length"] == 32
         assert case["feature_sha256"] == expected_features
+        assert case["matches_npz_features"]
+        assert case["selected_window_ids_sha256"] == serial["selected_window_ids_sha256"]
+        assert case["npz_load_and_validate_seconds"] > 0
+        assert sum(case["assembly_and_extraction_seconds"]) == case["elapsed_seconds"]
         assert_rss(case["peak_process_rss_bytes"])
         assert_timings(case, calls=2, items=3)
+
+
+@pytest.mark.parametrize("bad_input", ["missing", "qc-mismatch", "too-many-windows"])
+def test_benchmark_dask_rejects_bad_input(benchmark_input, tmp_path, bad_input):
+    _, path = benchmark_input
+    output = tmp_path / "dask.json"
+    options = []
+    if bad_input == "missing":
+        path = tmp_path / "missing.npz"
+    elif bad_input == "qc-mismatch":
+        qc = tmp_path / "qc.json"
+        qc.write_text(json.dumps({"outputs": [{"file": path.name, "sha256": "wrong"}]}))
+        options = ["--qc-report", str(qc)]
+    else:
+        options = ["--windows", "100"]
+    call = subprocess.run(
+        [sys.executable, str(SCRIPTS / "benchmark_dask.py"), "--data", str(path),
+         "--out", str(output), "--workers", "1", *options],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert call.returncode == 2
+    assert not output.exists()
+    messages = {"missing": "No such file", "qc-mismatch": "does not match",
+                "too-many-windows": "exceeds dataset size"}
+    assert messages[bad_input] in call.stderr
 
 
 def test_benchmark_fastapi_cli(benchmark_input, tmp_path):
