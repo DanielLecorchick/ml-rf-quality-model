@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import re
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -19,6 +20,8 @@ from urllib.parse import urlencode
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+from ..provenance import sha256_file
 
 LOG = logging.getLogger(__name__)
 API_URL = "https://pswsnetwork.eng.ua.edu/observations/downloadapi/"
@@ -91,6 +94,25 @@ def new_session() -> requests.Session:
     return session
 
 
+def verify_download(archive: Path, *, sha256: str | None = None) -> dict:
+    """Verify the downloader sidecar against the archive before trusting its query."""
+    manifest_path = archive.with_suffix(".json")
+    metadata = json.loads(manifest_path.read_text())
+    if (not isinstance(metadata, dict) or metadata.get("url") != API_URL
+            or not isinstance(metadata.get("params"), dict)):
+        raise ValueError(f"Invalid PSWS download manifest: {manifest_path}")
+    if (metadata.get("bytes") != archive.stat().st_size
+            or metadata.get("sha256") != (sha256 or sha256_file(archive))):
+        raise ValueError(f"PSWS download checksum or size mismatch: {archive}")
+    params = metadata["params"]
+    try:
+        if ObservationQuery(**params).params() != params:
+            raise ValueError("query parameters are not canonical")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid PSWS download query: {manifest_path}") from exc
+    return metadata
+
+
 def download_observations(
     query: ObservationQuery,
     output_dir: Path,
@@ -99,35 +121,37 @@ def download_observations(
     max_bytes: int = 2_000_000_000,
     overwrite: bool = False,
 ) -> Path:
-    """Stream the PSWS ZIP to disk, validate ZIP magic, and write provenance metadata."""
+    """Stream the PSWS ZIP to disk and verify cached downloads against their sidecar."""
     params = query.params()
     output_dir.mkdir(parents=True, exist_ok=True)
     result = output_dir / f"{query.identifier()}.zip"
     if result.exists() and not overwrite:
         if not zipfile.is_zipfile(result):
             raise ValueError(f"Existing result is not a ZIP: {result}")
+        if verify_download(result)["params"] != params:
+            raise ValueError(f"Cached download query mismatch: {result}")
         LOG.info("Using cached download %s", result)
         return result
-    temporary = result.with_suffix(".zip.part")
     client = session or new_session()
     LOG.info("Downloading %s?%s", API_URL, urlencode(params))
     try:
-        with client.get(API_URL, params=params, stream=True, timeout=(15, 120)) as resp:
-            resp.raise_for_status()
-            count = 0
-            digest = hashlib.sha256()
-            with temporary.open("wb") as f:
-                for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                    if not chunk:
-                        continue
-                    count += len(chunk)
-                    if count > max_bytes:
-                        raise ValueError(f"Response exceeded max_bytes={max_bytes}")
-                    f.write(chunk)
-                    digest.update(chunk)
+        with tempfile.TemporaryDirectory(dir=output_dir) as stage:
+            temporary = Path(stage) / result.name
+            with client.get(API_URL, params=params, stream=True, timeout=(15, 120)) as resp:
+                resp.raise_for_status()
+                count = 0
+                digest = hashlib.sha256()
+                with temporary.open("wb") as f:
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        if not chunk:
+                            continue
+                        count += len(chunk)
+                        if count > max_bytes:
+                            raise ValueError(f"Response exceeded max_bytes={max_bytes}")
+                        f.write(chunk)
+                        digest.update(chunk)
             if not zipfile.is_zipfile(temporary):
                 raise ValueError("API response was not a valid ZIP (check response and filters)")
-            temporary.replace(result)
             metadata = {
                 "url": API_URL,
                 "params": params,
@@ -135,9 +159,11 @@ def download_observations(
                 "sha256": digest.hexdigest(),
                 "bytes": count,
             }
-            result.with_suffix(".json").write_text(json.dumps(metadata, indent=2) + "\n")
+            sidecar = temporary.with_suffix(".json")
+            sidecar.write_text(json.dumps(metadata, indent=2) + "\n")
+            temporary.replace(result)
+            sidecar.replace(result.with_suffix(".json"))
     finally:
-        temporary.unlink(missing_ok=True)
         if session is None:
             client.close()
     return result
@@ -154,12 +180,16 @@ def safe_unzip(archive: Path, destination: Path, *, max_total_bytes: int = 5_000
         members = zf.infolist()
         if sum(m.file_size for m in members) > max_total_bytes:
             raise ValueError("Uncompressed archive exceeds allowed size")
+        paths: set[Path] = set()
         for m in members:
             path = (base / m.filename).resolve()
             if not path.is_relative_to(base) or path == base and not m.is_dir():
                 raise ValueError(f"Unsafe ZIP entry: {m.filename}")
             if stat.S_ISLNK(m.external_attr >> 16):
                 raise ValueError(f"ZIP symlink not allowed: {m.filename}")
+            if path in paths:
+                raise ValueError(f"Duplicate ZIP destination: {m.filename}")
+            paths.add(path)
         for m in members:
             out = (base / m.filename).resolve()
             if m.is_dir():

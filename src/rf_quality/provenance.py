@@ -9,6 +9,8 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+import numpy as np
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -16,6 +18,11 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha256_float32(values: np.ndarray) -> str:
+    """Hash values as little-endian float32 in C order."""
+    return hashlib.sha256(np.asarray(values, dtype="<f4").tobytes()).hexdigest()
 
 
 def write_run_provenance(data_path: Path, output: Path, *, arguments: dict, grid_path: Path | None = None

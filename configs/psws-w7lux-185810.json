@@ -1,0 +1,18 @@
+[
+  {
+    "archive_sha256": "5b01b5cc1520c370364ff04bbece41581981dc7114ca37c3c12f7488afbb74fb",
+    "root": "OBS2026-10-01T00-00",
+    "station_id": "S000068",
+    "physical_site": "W7LUX-DM45dc",
+    "station_name": "W7LUX",
+    "observation_id": "185810",
+    "start_utc": "2026-10-01T00:00:00Z",
+    "end_utc": "2026-10-01T23:59:00Z",
+    "frequency_mhz": 10.0,
+    "sample_rate_hz": 10.0,
+    "metadata_frequency_unit": "MHz",
+    "instrument_type": "Grape 1 DRF",
+    "observation_source": "https://pswsnetwork.eng.ua.edu/observations/select_download_range/185810/",
+    "site_source": "https://pswsnetwork.eng.ua.edu/stations/stations/?sort=-elevation"
+  }
+]

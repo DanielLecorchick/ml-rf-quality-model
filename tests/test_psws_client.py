@@ -80,6 +80,14 @@ def test_invalid_download_is_rejected(tmp_path):
     assert not list(tmp_path.glob("*.zip"))
 
 
+def test_cached_download_rejects_changed_payload(tmp_path):
+    q = ObservationQuery("2022-12-09", "2022-12-10", "S000028")
+    archive = download_observations(q, tmp_path, session=FakeSession(make_zip(contents=b"abc")))
+    archive.write_bytes(make_zip(contents=b"def"))
+    with pytest.raises(ValueError, match="checksum or size mismatch"):
+        download_observations(q, tmp_path, session=FakeSession(b"unused"))
+
+
 def test_unsafe_archives_are_rejected(tmp_path):
     file = tmp_path / "malicious.zip"
     file.write_bytes(make_zip("../escape.txt"))

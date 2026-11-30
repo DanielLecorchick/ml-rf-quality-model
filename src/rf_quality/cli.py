@@ -45,6 +45,19 @@ def make_parser() -> argparse.ArgumentParser:
                        help="CSV path for unreadable/missing windows (default beside NPZ)")
     build.add_argument("--feature-workers", type=int, default=1, help="Dask threaded workers; requires .[dask]")
 
+    audit = sub.add_parser("psws-build", help="Build and audit I/Q windows from source-verified PSWS ZIPs")
+    audit.add_argument("--archive", type=Path, action="append", required=True, help="PSWS ZIP (repeatable)")
+    audit.add_argument("--observation-map", type=Path, required=True, help="Archive identity and physical site JSON")
+    audit.add_argument("--dashboard", type=Path, help="Optional observation-level dashboard CSV")
+    audit.add_argument("--reviews", type=Path, action="append",
+                       help="Direct window review CSV from Streamlit, gallery or template (repeatable)")
+    audit.add_argument("--out", type=Path, required=True, help="New run directory for NPZ and QC reports")
+    audit.add_argument("--channel", default="ch0")
+    audit.add_argument("--seconds", type=float, default=60)
+    audit.add_argument("--stride-seconds", type=float, default=60)
+    audit.add_argument("--max-windows", type=int, default=5000)
+    audit.add_argument("--feature-workers", type=int, default=1)
+
     demo = sub.add_parser("synthetic", help="Generate labeled *synthetic* RF data (not real PSWS labels)")
     demo.add_argument("--out", type=Path, default=Path("data/processed/synthetic.npz"))
     demo.add_argument("--stations", type=int, default=8)
@@ -143,6 +156,26 @@ def main(argv: list[str] | None = None) -> int:
             extracted = extract_observation_archives(result, dest)
             print(f"Extracted {len(extracted)} ZIP layer(s): {dest}")
         return 0
+    if args.command == "psws-build":
+        from .ingestion.psws_audit import build_audited_dataset
+
+        try:
+            report = build_audited_dataset(
+                args.archive, args.observation_map, args.out, dashboard=args.dashboard, reviews=args.reviews,
+                channel=args.channel, seconds=args.seconds, stride_seconds=args.stride_seconds,
+                max_windows=args.max_windows, feature_workers=args.feature_workers,
+            )
+        except OSError as exc:
+            logging.error("Unable to write PSWS audit: %s", exc)
+            return 1
+        for error in report["errors"]:
+            logging.error("%s", error)
+        conflicts = report.get("window_reviews", {}).get("conflicting_window_ids", [])
+        if conflicts:
+            logging.warning("%d windows have conflicting decisions and remain unlabeled; see QC", len(conflicts))
+        print(f"{report['status']}: {report['generated_windows']} windows, "
+              f"{report['rejected_windows']} rejected; QC at {args.out / 'qc_report.json'}")
+        return int(report["status"] == "failed")
     if args.command == "build":
         from .ingestion.digital_rf_reader import find_observation_roots, iter_drf_windows
         roots = find_observation_roots(args.root, channel=args.channel)
