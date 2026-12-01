@@ -12,6 +12,7 @@ import pytest
 from rf_quality.alerts import AlertPolicy, LocalStationMonitor
 from rf_quality.annotation import build_review_gallery, select_review_indices
 from rf_quality.artifacts import load_model_bundle, predict_bundle, save_model_bundle
+from rf_quality.cli import main
 from rf_quality.delivery import dispatch_pending_alerts
 from rf_quality.ingestion.archives import extract_observation_archives
 from rf_quality.synthetic import generate_synthetic
@@ -22,6 +23,15 @@ def _zip(name: str, data: bytes) -> bytes:
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr(name, data)
     return output.getvalue()
+
+
+def test_doctor_distinguishes_native_and_legacy_inceptiontime(monkeypatch, capsys):
+    monkeypatch.setattr("importlib.util.find_spec", lambda module: module == "torch")
+
+    assert main(["doctor"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("Native InceptionTime") and line.endswith("available") for line in lines)
+    assert any(line.startswith("Legacy InceptionTime") and line.endswith("not installed") for line in lines)
 
 
 def test_nested_zip_extracts_and_protects_paths(tmp_path):

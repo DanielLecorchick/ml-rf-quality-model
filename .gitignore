@@ -7,6 +7,9 @@ __pycache__/
 dist/
 build/
 .env
+.env.*
+!.env.example
+.aws/
 # Upstream source repositories are fetched locally, not redistributed.
 third_party/*
 !third_party/README.md
@@ -15,13 +18,14 @@ third_party/*
 data/raw/
 data/extracted/
 data/processed/
-data/labels/*.csv
+data/labels/
 results/
 *.zip
 *.npz
 *.pt
 *.pkl
 *.joblib
+*.ubj
 
 # Local-only labeling gallery and its preview images
 data/review/

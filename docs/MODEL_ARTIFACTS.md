@@ -34,13 +34,16 @@ For offline inference:
 
 ```bash
 rf-quality predict-file \
-  --model results/synthetic-smoke/seed-42/xgboost/artifact \
-  --data data/processed/synthetic.npz \
-  --out results/synthetic-smoke/scored.csv
+  --model results/smoke/seed-42/xgboost/artifact \
+  --data data/processed/smoke.npz \
+  --out results/smoke/scored.csv
 ```
 
 A native InceptionTime-style model uses `backend=native`, with local network source
 stored in `src/rf_quality/models/inception_local.py`. Legacy bundles without a
 backend field use the former `tsai` network. Package versions and source fingerprints
-are validated on load; restore your locked environment if incompatible. Checksums
-protect against accidental drift, not malicious modifications.
+are validated on load. Use the `legacy-tsai` extra with the saved bundle's dependency versions.
+
+The [observation feature bundle](LOCAL_API.md#serve-dashboard-csv-feature-predictions) has its own
+binary schema, exported from an audited v1 split. The three-class benchmarks save research outputs
+such as metrics, thresholds, and confusion matrices.

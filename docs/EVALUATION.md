@@ -1,6 +1,12 @@
 # Evaluation protocols
 
-The [dashboard CSV pilot](CSV_PILOT_README.md) classifies whole observations from exported RF summaries. The `rf-quality train` workflow below evaluates fixed-length windows from a `WindowDataset` NPZ. Report the prediction unit and split protocol with every result.
+Report the prediction unit, target definition, and split protocol with every result. The dashboard studies classify whole recordings from exported RF summaries. The `rf-quality train` workflow below evaluates fixed-length windows from a `WindowDataset` NPZ.
+
+## Observation evaluation
+
+- The [binary v1 pilot](CSV_PILOT_README.md) preserves grouped site splits and a separate calendar holdout. Its validation thresholds and exported bundles use binary poor-quality labels.
+- The [reviewed v2 benchmark](V2_THREE_LEVEL_EVALUATION.md) evaluates three labels with fixed policies and physical-site holdouts.
+- The [augmented 10 MHz reference](EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md) uses 95 confirmed recordings across 11 physical-site groups. Imported and synthetic training sensitivity has separate provenance. The [optimization study](OBSERVATION_MODEL_OPTIMIZATION.md) selects settings only inside each outer training partition and documents the two failure-site limitation.
 
 ## Window partitions
 

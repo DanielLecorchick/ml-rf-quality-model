@@ -10,9 +10,12 @@ marked exploratory *training* sensitivity experiments, never the trusted test.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import platform
+import re
 from pathlib import Path
 
 import numpy as np
@@ -54,15 +57,24 @@ REFINED_MODELS = (
 
 def read_augmented(path: Path) -> tuple[pd.DataFrame, list[str], str]:
     data = path.read_bytes()
+    header = next(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")), [])
+    if len(header) != len(set(header)):
+        raise ValueError("Duplicate CSV column names")
     df = pd.read_csv(
-        path, dtype={"observation_id": "string", "station_pk": "string"}, low_memory=False
+        io.BytesIO(data),
+        dtype={"observation_id": "string", "station_pk": "string",
+               "synthetic_parent_observation_id": "string"},
+        low_memory=False,
     )
     required = {
+        "observation_id",
         "label",
         "label_source",
         "feature_sha256",
+        "feature_version",
         "frequency",
         "station",
+        "synthetic_id",
         "synthetic_parent_observation_id",
         "import_source_sha256",
         "synthetic_parent_source_sha256",
@@ -75,11 +87,12 @@ def read_augmented(path: Path) -> tuple[pd.DataFrame, list[str], str]:
     allowed_sources = {"human", "human-folder", "synthetic"}
     if not df.label_source.isin(allowed_sources).all():
         raise ValueError("Unknown label provenance")
-    if df.feature_sha256.isna().any():
+    if df.feature_sha256.astype("string").str.strip().fillna("").eq("").any():
         raise ValueError("Missing RF feature fingerprint")
-    if df.loc[df.label_source != "synthetic", "observation_id"].isna().any():
+    ids = df.loc[df.label_source != "synthetic", "observation_id"]
+    if ids.str.strip().fillna("").eq("").any():
         raise ValueError("Unidentified non-synthetic observation")
-    if df.loc[df.label_source != "synthetic", "observation_id"].duplicated().any():
+    if ids.duplicated().any():
         raise ValueError("Duplicate non-synthetic observation ID")
     if not df.loc[df.label_source == "synthetic", "training_only"].eq(True).all():
         raise ValueError("Synthetic rows must explicitly be training_only")
@@ -95,18 +108,21 @@ def read_augmented(path: Path) -> tuple[pd.DataFrame, list[str], str]:
     df[features] = df[features].apply(pd.to_numeric, errors="raise")
     if np.isinf(df[features].to_numpy(float)).any():
         raise ValueError("Infinite feature values")
-    df["numeric_mhz"] = pd.to_numeric(
-        df.frequency.astype("string").str.extract(r"(\d+(?:\.\d+)?)")[0], errors="coerce"
+    # The export expresses nominal frequencies in MHz. Reject ambiguous strings and other units.
+    nominal = df.frequency.astype("string").str.extract(
+        r"^\s*(\d+(?:\.\d+)?)\s*(?:MHz)?\s*$", flags=re.IGNORECASE, expand=False,
     )
-    # Do not infer or backfill frequencies for rows with absent metadata.
-    return df, features, hashlib.sha256(data).hexdigest()
+    numeric_mhz = pd.to_numeric(nominal, errors="coerce").rename("numeric_mhz")
+    return pd.concat([df, numeric_mhz], axis=1), features, hashlib.sha256(data).hexdigest()
 
 
 def partitions(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
     known = df.loc[(df.label_source == "human") & df.numeric_mhz.eq(10)].copy()
-    if known.station.isna().any():
+    if known.station.astype("string").str.strip().fillna("").eq("").any():
         raise ValueError("Primary 10 MHz evaluation requires station identity")
-    if len(known) < 3 or known.station.nunique() < 3:
+    if known.training_only.eq(True).any():
+        raise ValueError("Confirmed held-out records cannot be training-only")
+    if len(known) < 3 or len(set(site_groups(known))) < 3:
         raise ValueError("Insufficient known physical sites")
     imported = df.loc[df.label_source == "human-folder"].copy()
     synthetic = df.loc[df.label_source == "synthetic"].copy()
@@ -133,6 +149,8 @@ def augmentation_pool(
     hold_ids = set(heldout.observation_id.dropna().astype(str))
     hold_source = set(heldout.import_source_sha256.dropna().astype(str))
     good = ~pool.feature_sha256.astype(str).isin(hold_hash)
+    if "import_source_sha256" in pool:
+        good &= ~pool.import_source_sha256.astype("string").isin(hold_source)
     if "synthetic_parent_observation_id" in pool:
         good &= ~pool.synthetic_parent_observation_id.astype("string").isin(hold_ids).fillna(False)
     if "synthetic_parent_source_sha256" in pool:
@@ -332,7 +350,10 @@ def cross_source_block(
 ) -> list[dict]:
     """External folder source as one block, not site-independent or 10MHz-verified."""
     train = parts["known"]
-    test = parts["imported"]
+    imported = parts["imported"]
+    test = imported.loc[~imported.training_only.eq(True).fillna(False)]
+    if test.empty:
+        return []
     validate_no_primary_test_leakage(train, test)
     columns = train_columns(train[features], np.arange(len(train)))
     Xtr = train[columns].to_numpy(float)
@@ -407,8 +428,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--include-exploratory", action="store_true")
     a = p.parse_args(argv)
-    df, features, sha = read_augmented(a.csv)
-    parts = partitions(df)
+    try:
+        df, features, sha = read_augmented(a.csv)
+        parts = partitions(df)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
     a.out.mkdir(parents=True, exist_ok=True)
     scenarios = [(PRIMARY, tuple(MODELS) + REFINED_MODELS)]
     if a.include_exploratory:

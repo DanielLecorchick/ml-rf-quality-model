@@ -1,5 +1,7 @@
 # PSWS dashboard CSV pilot results
 
+This historical report preserves the binary v1 cohort and metrics. See the [augmented 10 MHz report](EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md) for the separate three-class cohort.
+
 The project export contains 63 reviewed observations dated October 1–6, 2026, across 14 station names grouped into 12 sites. Labels identify 34 usable and 29 poor observations. The dashboard supplied 127 recognized RF summary columns with zero missing feature cells. The compact screen considered 27 columns and retained 21–24 per training split. Neither the underlying waveform feature derivation nor the reviewer decisions were independently validated in this audit. See [input checksum, methods, and exact rerun commands](CSV_PILOT_README.md).
 
 The v1 figures summarize the full reviewed PSWS dashboard export, feature version `sqa-0.1`, with SHA-256 `bab5e32406813fa6154e6b0aa050409f6ce243e3881cfd2154e591e8dc208a67`. The first benchmark command in the pilot guide regenerates all three PNGs. See the [project README](../README.md) for the full workflow and the [research progress report](RESEARCH_PROGRESS.md#synthetic-performance-measurements) for measurements on generated I/Q windows.

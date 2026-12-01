@@ -19,7 +19,7 @@ rf-quality psws-build --archive "$archive" --observation-map "$mapping" \
   --out results/psws-ingestion/w7lux-185810-window-review
 ```
 
-Set `PSWS_WINDOW_RUNS` to the output directory in the dashboard checkout and open **I/Q windows**. Save the exported window reviews as `data/labels/w7lux-185810.csv`. Follow the [dashboard instructions](../../dataclassification-dashboard/README.md) and the [annotation guidelines](ANNOTATION_GUIDELINES.md).
+In the separate companion dashboard checkout, set `PSWS_WINDOW_RUNS` to the output bundle directory and open **I/Q windows**. Save the exported reviews as `data/labels/w7lux-185810.csv`. For local review in this repository, use the [annotation guidelines](ANNOTATION_GUIDELINES.md).
 
 Rerun with the same archives, mapping and window settings to reproduce the reviewed dataset and QC. Use a fresh output directory.
 
@@ -80,4 +80,4 @@ The real-data test uses the pinned W7LUX ZIP from `PSWS_TEST_ARCHIVE` or its def
 
 The local `w7lux-185810-window-review` bundle retains all 1,435 unlabeled windows and has the same `windows.npz` SHA-256 as `w7lux-185810-verified`. The dashboard's cross-repository test used the local raw ZIP and verified NPZ, exported six test-only decisions, and imported them with the actual `psws-build` command. It checked the unchanged observation exports, recorded gaps, and exact I/Q, feature and window identity arrays. The review round trip produced one usable and one poor target, with uncertainty and reviewer disagreement preserved in QC. The raw ZIP and derived artifacts stayed in ignored directories.
 
-The full ML suite passed all 57 tests. The sandbox denied sends on asyncio's socketpair, so the test process and its subprocesses used a temporary event-loop timer to wake the selector for FastAPI tests. The timer was supplied from outside the checkout for this test run. Ruff and Python compilation checks passed.
+The original integration audit passed all 57 tests, Ruff, and Python compilation. It used a temporary event-loop timer outside the checkout for the sandbox's asyncio socket restriction. The [verification log](VERIFICATION.md) records the final local test run and its environment.

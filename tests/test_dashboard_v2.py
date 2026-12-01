@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -111,6 +112,27 @@ def test_fixed_policy_loso_covers_all_observations_without_leakage():
     assert all(result["n"] == len(df) for result in results)
     assert all(0 <= result["macro_f1"] <= 1 for result in results)
     assert {pred["true_label"] for pred in predictions} == set(study.CLASSES)
+
+
+def test_multiclass_xgboost_skips_unused_eval_metric():
+    df, features = study.read_v2(fixture_rows().to_csv(index=False).encode())
+    x = df[features].to_numpy()
+    y = df.label.map(study.LABEL_TO_INT).to_numpy()
+    model = study._xgboost(x, y, seed=42)
+
+    config = json.loads(model.get_booster().save_config())["learner"]
+    assert config["metrics"] == []
+    assert config["objective"]["name"] == "multi:softprob"
+    assert model.predict_proba(x).shape == (len(df), len(study.CLASSES))
+
+
+def test_report_uses_evaluated_cohort_and_failure_site_counts():
+    profile = {"csv_sha256": "fixture", "observations": 30, "sites": 5,
+               "label_counts": dict.fromkeys(study.CLASSES, 10),
+               "not_usable_sites": [f"site-{i}" for i in range(5)]}
+    report = study.report_text(profile, [])
+    assert "All 30 observations participate" in report
+    assert "Not-usable examples come from 5 physical site groups" in report
 
 
 def test_three_class_metrics_separate_partial_from_failed():

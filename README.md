@@ -1,107 +1,123 @@
 # Scalable Machine Learning for RF Observation Quality Assessment
 
-CS523 Team 4 studies whether RF data from the PSWS Grape Digital RF network is scientifically usable for its intended analysis. The repository includes an observation-level dashboard CSV pilot and a separate Digital RF window pipeline for training, inference, and local station alerts.
+University of Alabama CS523 final project · Team 4
 
-## Research questions
+This project studies whether RF recordings from the Personal Space Weather Station (PSWS) Grape network are usable for scientific analysis. It combines provenance-aware evaluation of observation summaries, a raw Digital RF and I/Q pipeline, and local inference and scalability demonstrations. The research asks which features support quality decisions at new sites, how much review provenance matters, and what a repeatable scoring and alert workflow requires.
 
-| Question | Current evidence |
-|---|---|
-| RQ1. Can models learn RF observation quality reliably? | An exploratory 63-observation tabular pilot compares four models across held-out sites and later dates. |
-| RQ2. Can the system serve fast, interpretable, reproducible, scalable predictions? | Trusted I/Q and observation-feature artifacts, strict FastAPI request schemas, and local latency, throughput, and preprocessing benchmarks. |
-| RQ3. Which RF features predict quality? | Training-fit XGBoost gain ranks features in the CSV pilot. |
-| RQ4. Can station alerts identify persistent problems? | A loopback demo verifies synthetic station aggregation, deduplication, and alert cooldown in SQLite. Real incident detection remains unmeasured. |
-| RQ5. How can we obtain and validate labels? | Dashboard label provenance, a window annotation workflow, and an expert-review protocol. |
+## Workflows
 
-See [research progress](docs/RESEARCH_PROGRESS.md) for evidence and open work. The [CSV pilot study](docs/CSV_PILOT_STUDY.md) has figures from reviewed PSWS observations, and the [synthetic performance results](docs/RESEARCH_PROGRESS.md#synthetic-performance-measurements) describe local preprocessing and serving.
-
-The [model diagnostics and scalability report](docs/MODEL_EVALUATION_AND_SCALABILITY.md) covers held-out-site errors, paired RF feature ablations, and threaded Dask timings on the verified W7LUX recording.
-
-## Architecture and model selection
-
-| Workflow | Model | Input and fit |
+| Workflow | Input and prediction unit | What is available |
 |---|---|---|
-| Dashboard CSV | Majority, balanced logistic regression, XGBoost, Isolation Forest | Observation-level RF summaries. Isolation Forest fits usable training observations. |
-| Window NPZ | XGBoost, Isolation Forest | 22 features extracted from each I/Q window. Isolation Forest fits acceptable training windows. |
-| Window NPZ | Native InceptionTime-style CNN, aeon MultiROCKET, convolutional autoencoder | Fixed-length `(N, 2, T)` I/Q. The autoencoder fits acceptable training windows. |
+| Observation research | One PSWS dashboard CSV row per recording | Binary v1 pilot, three-class v2 evaluation, augmented 10 MHz benchmark, and cross-site tuning and diagnostics |
+| Window research | Fixed-length `(N, 2, T)` I/Q with 22 waveform features per window | Digital RF acquisition and gap audit, annotation, site or time splits, five model adapters, and reloadable model bundles |
+| Local serving | I/Q windows or ordered observation summaries | Separate binary FastAPI model contracts, batch scoring, SQLite station history, and a simulated feature-alert demo |
+| Local scalability | Prepared windows or trusted model bundles | Serial versus Dask threaded preprocessing, direct versus FastAPI scoring, and single versus batch requests |
 
-The native InceptionTime-style CNN is one local six-block residual network. The CSV pilot uses fixed model settings and validation-selected thresholds for learned models. The window runner can select hyperparameters and thresholds on validation, then saves each selected model as an inference bundle. See [evaluation](docs/EVALUATION.md) and [model artifacts](docs/MODEL_ARTIFACTS.md).
+The five window models are XGBoost, Isolation Forest, aeon MultiROCKET, a native InceptionTime-style CNN, and a convolutional autoencoder. XGBoost and Isolation Forest use extracted features. The other three use the I/Q waveform. The CLI selects window models and thresholds on validation and saves the fitted preprocessing, threshold, and provenance with the model. [Evaluation protocols](docs/EVALUATION.md) · [Model bundles](docs/MODEL_ARTIFACTS.md)
 
-## Installation with the committed lockfile
+## Install and run a private-data-free smoke test
 
-Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Use the first command for the full stack or the second for the CSV pilot alone.
+Use Python 3.12 and uv from the repository root. Choose the first install for the smoke test and observation benchmarks. Choose the second for all five window models, Digital RF, Dask, FastAPI, and the full test suite. The separate `legacy-tsai` extra is for legacy artifacts.
 
 ```bash
-uv sync --python 3.12 --locked --extra all --extra dev
+# Observation benchmarks and minimal smoke test
 uv sync --python 3.12 --locked --extra xgboost --extra dev
+
+# Full project and test dependencies
+uv sync --python 3.12 --locked --extra all --extra dev
+```
+
+NumPy, SciPy, pandas, scikit-learn, Requests, joblib, and Matplotlib are core dependencies. The optional runtime and development dependencies are declared in [pyproject.toml](pyproject.toml), with exact versions in [uv.lock](uv.lock). After syncing, `uv run --locked --no-sync` uses the installed extras.
+
+```bash
 uv run --locked --no-sync rf-quality doctor
+uv run --locked --no-sync rf-quality synthetic --stations 7 --per-station 12 \
+  --length 64 --seed 42 --out data/processed/smoke.npz
+uv run --locked --no-sync rf-quality train --data data/processed/smoke.npz \
+  --models xgboost --strict --seed 42 --out results/smoke
+uv run --locked --no-sync rf-quality predict-file --data data/processed/smoke.npz \
+  --model results/smoke/seed-42/xgboost/artifact --out results/smoke/scored.csv
 ```
 
-Digital RF, aeon, PyTorch, Dask, and FastAPI are optional extras. See [reproducibility](docs/REPRODUCIBILITY.md) for CPU/CUDA behavior and artifact compatibility.
+This generates 84 test-fixture windows and checks training, saving, and reload. Scoring the fixture with `predict-file` demonstrates inference. Use the separate held-out test metrics from `train` to inspect the split. Synthetic labels exercise the software.
 
-## Dataset acquisition and preparation
+## Observation research
 
-For the CSV pilot, obtain the reviewed `training_dataset.csv` export from the project team and check its SHA-256. The [PSWS ingestion audit](docs/PSWS_INGESTION.md) reproduces the verified W7LUX recording build, dashboard reconciliation, window review and quality-control reports.
+Obtain the original CSVs from the project team and check the SHA-256 in each reproduction guide. Keep them under `data/processed/`. An observation label applies to the whole recording. Raw I/Q window labels require separate review. Site, frequency, and reviewer metadata define and audit the evaluation cohorts. The models use allowlisted RF summaries.
+
+| Study | Cohort and protocol | Results and reproduction |
+|---|---|---|
+| Original binary pilot | 63 observations, 20 grouped site splits, one calendar holdout, and label/frequency sensitivity runs | [Pilot results](docs/CSV_PILOT_STUDY.md) · [Commands and checksum](docs/CSV_PILOT_README.md) |
+| Three-class v2 | Reviewed export, fixed policies, and leave-one-physical-site-out evaluation. `partially-usable` means valid with degradation. | [v2 protocol and commands](docs/V2_THREE_LEVEL_EVALUATION.md) |
+| Augmented reference | 95 confirmed 10 MHz recordings across 11 physical-site groups. Co-located KD1LE nodes share a group. | [Executive summary, commands, and figures](docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md) |
+| Optimization | Training-only feature, threshold, and model selection with the original outer site holdouts. Includes WI6P diagnostics and the historical binary tuning study. | [Optimization results and commands](docs/OBSERVATION_MODEL_OPTIMIZATION.md) |
+| Cross-station follow-up | Locked supervised replay, training-calibrated anomaly representations, and imported-source sensitivity on the previously studied confirmed cohort | [Failure-recall diagnosis](docs/SUPERVISED_FAILURE_RECALL.md) · [Cross-station study](docs/CROSS_STATION_GENERALIZATION.md) |
+
+The augmented export has **260 rows**: 96 reviewed observations, 91 folder-labeled imports, and 73 synthetic records. One reviewed record is from 15 MHz. The 95-record confirmed 10 MHz test comprises **55 usable, 27 partially usable, and 13 not usable**.
+
+| Confirmed 10 MHz policy | Failures detected | Failure precision | Macro F1 | Partial F1 | Valid recordings rejected |
+|---|---:|---:|---:|---:|---:|
+| Original two-stage Isolation Forest | 12/13 (92.3%) | 0.387 | 0.638 | 0.545 | 19/82 (23.2%) |
+| Valid-only calibration, 20% inner budget | 12/13 (92.3%) | 0.400 | 0.639 | 0.512 | 18/82 (22.0%) |
+| Log + robust Isolation Forest | 12/13 (92.3%) | 0.444 | 0.651 | 0.533 | 15/82 (18.3%) |
+| Continuous anomaly blend | 13/13 (100%) | 0.481 | 0.673 | 0.553 | 14/82 (17.1%) |
+
+The original two-stage Isolation Forest remains the reference. The continuous native-level and signal-integrity blend had the strongest confirmed-only result on this repeatedly studied cohort. It caught one additional KD1LE failure and still rejected six of eight valid WI6P observations. Confirmed-only supervised and hybrid tuning detected zero failures. The score replay identifies poor transfer between failure patterns at KD1LE and N5BRG. Those two physical-site groups supply all 13 confirmed failures. The new anomaly results support prospective evaluation on additional sites.
+
+Imported-training variants detected more failures in exploratory runs. Their site and frequency metadata are unverified, so possible overlap with the confirmed holdouts remains unresolved. Synthetic rows are training-only, with fingerprint and source/parent overlap checks in exploratory folds. The separate reverse source-block test evaluates folder-labeled records with unverified site and frequency. [Augmented provenance and sensitivity results](docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md) · [Tuning and WI6P diagnostics](docs/OBSERVATION_MODEL_OPTIMIZATION.md)
+
+### Reproduce the submission results and figures
+
+With the lab CSV and archived tuning artifacts, reproduce the reference, supervised diagnostics, cross-station comparisons, and imported-training results using the [submission commands](docs/REPRODUCIBILITY.md#cs523-submission-reproduction). The run records source, dataset, dependency and output checksums. The submission renderer uses those results to generate the [executive summary and aggregate figures](docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md).
+
+Keep the CSVs, individual predictions, split manifests with record IDs, reviewer records, raw archives, trained binaries, and run outputs local. [Data conventions](data/README.md)
+
+## Raw Digital RF and window modeling
+
+Use the [PSWS ingestion guide](docs/PSWS_INGESTION.md) to reproduce the verified W7LUX archive build. The audited path checks archive identity and acquisition gaps and produces 1,435 unlabeled windows. Use `rf-quality review-gallery` or `label-template` to prepare direct window review. Import provenance-bound decisions with `psws-build --reviews`. For a generic NPZ and label CSV, use `apply-labels`. [Annotation guidelines](docs/ANNOTATION_GUIDELINES.md)
+
+With a labeled NPZ and the full environment, compare all five models:
 
 ```bash
-source .venv/bin/activate
-rf-quality ingest --station S000028 --start 2022-12-09 --end 2022-12-10 --frequency 10 --dry-run
-rf-quality ingest --station S000028 --start 2022-12-09 --end 2022-12-10 --frequency 10 --out data/raw --extract
-rf-quality build --root data/extracted --out data/processed/psws.npz --seconds 60 --stride-seconds 60
-rf-quality review-gallery --data data/processed/psws.npz --out data/review
+uv run --locked --no-sync rf-quality train --data data/processed/psws_labeled.npz \
+  --models all --strict --split-mode station --seeds 42 43 --out results/psws-windows
 ```
 
-The dry run prints the request. `build` discovers extracted Digital RF channel directories, creates unlabeled windows, and writes `psws_gaps.csv` for missing or unreadable windows. `psws-build` starts from ZIPs and records source identity, dataset checksums and review provenance. Use `--feature-workers 4` for threaded Dask feature extraction with the `dask` extra. Open `data/review/index.html` locally to review and export labels. See [annotation guidelines](docs/ANNOTATION_GUIDELINES.md).
+Station holdout groups by the NPZ station ID. Canonicalize co-located channels before the split. Time holdout uses ordered windows within each station and supports an embargo. The one verified archive demonstrates acquisition and feature extraction. Comparative model accuracy on independently reviewed windows across sites remains open. [Split and model comparison guide](docs/EVALUATION.md) · [Example grid](configs/README.md)
 
-## CSV feature-based evaluation
+## Local API, alerts, and scalability
+
+With the `serve` extra and a trusted window bundle, start FastAPI on loopback. The smoke-test bundle can serve the generated I/Q windows.
 
 ```bash
-uv run --locked --no-sync python scripts/benchmark_dashboard_csv.py \
-  --csv data/processed/training_dataset.csv --out results/research-audit/pilot --seeds 20
+uv run --locked --no-sync rf-quality serve \
+  --model results/smoke/seed-42/xgboost/artifact --port 8000
 ```
 
-The benchmark holds physical sites out of training and validation, then runs a separate calendar holdout in which sites may recur. The dashboard export describes whole observations. Its features and labels have a different granularity from the window pipeline. See [input, splits, and reproduction](docs/CSV_PILOT_README.md) and the [pilot study](docs/CSV_PILOT_STUDY.md).
+Use `/docs` on the local server to inspect the contracts. The feature endpoint serves binary v1-derived bundles exported from a recorded split. Three-class classification is a research evaluator. Station alerts are local SQLite events, with simulated feature alerts limited to a designated synthetic bundle and separate history. The optional generic HTTPS dispatcher requires explicit sending authorization. Live Vector integration and real incident detection remain unverified. [API requests, feature export, and simulated loopback demo](docs/LOCAL_API.md)
 
-## Raw I/Q model evaluation
+For performance checks use `scripts/benchmark_dask.py` and `scripts/benchmark_fastapi.py`. Dask measures local threaded feature extraction. FastAPI measures serial in-process requests and direct scoring. The verified W7LUX run and synthetic benchmarks show that task overhead can outweigh threading gains. [Scalability findings](docs/MODEL_EVALUATION_AND_SCALABILITY.md) · [Runnable verification commands](docs/VERIFICATION.md)
 
-```bash
-rf-quality apply-labels --data data/processed/psws.npz \
-  --labels data/labels/review.csv --out data/processed/psws_labeled.npz
-rf-quality train --data data/processed/psws_labeled.npz --models all --strict \
-  --split-mode station --seeds 42 43 --out results/psws-windows
-```
+## Verify the repository
 
-Station holdout groups by the NPZ station ID. Assign a consistent ID to co-located channels before training. Chronological evaluation uses `--split-mode time` with an embargo appropriate for window duration and correlation. See [evaluation](docs/EVALUATION.md).
-
-## Reproducing experiments
-
-Use the locked dependencies, verified input hash, original seeds and split manifests, and matching feature schema. The [CSV pilot guide](docs/CSV_PILOT_README.md) gives the three experiment commands. [Reproducibility](docs/REPRODUCIBILITY.md) documents dataset, source, dependency, and model metadata.
-
-## FastAPI predictions and local alerts
+Install the full environment above before running the complete suite. The default tests use fixtures. The pinned public W7LUX raw archive adds a local integration test when available. [Verification commands and check results](docs/VERIFICATION.md)
 
 ```bash
-rf-quality serve --model results/psws-windows/seed-42/xgboost/artifact \
-  --alert-db results/local_alerts.sqlite --port 8000
-```
-
-The loopback service exposes I/Q predictions, model metadata, and recent station status. Export XGBoost or Isolation Forest from a specified dashboard split and start a feature-only server with `rf-quality serve --feature-model <bundle>`, or supply both model options. `GET /model/features` lists the exact input schema for `POST /predict/features` and `POST /predict/features/batch`. Feature predictions include the poor-quality score, validation threshold, and calibration status. See [export commands and API examples](docs/LOCAL_API.md#serve-dashboard-csv-feature-predictions).
-
-```bash
-python scripts/demo_feature_api.py --out results/feature-api/demo
-```
-
-The simulated demo exercises inference, station thresholds, deduplication, cooldown, and local alert history over loopback HTTP. Pilot predictions run without station alerts, and simulated histories use separate SQLite storage from I/Q windows. See [verification and benchmark commands](docs/VERIFICATION.md).
-
-## Testing and validation
-
-```bash
+uv lock --check
 uv run --locked --no-sync ruff check .
+uv run --locked --no-sync python -m compileall -q src scripts tests
 uv run --locked --no-sync python -m pytest -q
+CUDA_VISIBLE_DEVICES="" uv run --locked --no-sync python -m pytest -q
 ```
 
-[Verification](docs/VERIFICATION.md) records exact commands and outcomes, including a synthetic five-model smoke run and local performance checks. Synthetic inputs exercise the software pipeline only.
+## Repository map and project status
 
-## Known limitations and remaining work
+| Path | Contents |
+|---|---|
+| [src/rf_quality/](src/rf_quality/) | Window ingestion, feature extraction, modeling, artifact persistence, and local serving |
+| [scripts/](scripts/) | Observation studies, report generation, performance benchmarks, and local utilities |
+| [configs/](configs/) | Example model grid and verified public W7LUX observation mapping |
+| [tests/](tests/) | Synthetic fixtures, model and API contracts, and an optional real-archive check |
+| [docs/](docs/README.md) | Guides, scientific reports, aggregate figures, and verification history |
 
-- The dashboard pilot spans six days and has imbalanced frequency, station, and reviewer coverage. Generalization to new sites needs a larger independently reviewed test set.
-- The ingestion audit reconciled one PSWS recording to the dashboard and generated 1,435 windows. Direct window reviews and more matched sites are needed to compare the five window models scientifically.
-- Production load, GPU execution, persistent station incident detection, and the external Vector contract remain unverified in this audit.
+The most valuable next research steps are to add independently reviewed failures from more physical sites, recover the imported recording provenance, and validate receiver and coverage effects at WI6P. Multi-site window labels and incident/recovery timelines are needed to measure window model accuracy and station alert utility. Read the [documentation index](docs/README.md) or the [research progress log](docs/RESEARCH_PROGRESS.md) for the evidence behind each research question.

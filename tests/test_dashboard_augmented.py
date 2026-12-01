@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -19,6 +21,45 @@ from benchmark_dashboard_augmented import (
     select_oof_threshold,
     validate_no_primary_test_leakage,
 )
+
+
+def test_submission_metrics_check_matrix_orientation_and_saved_values():
+    from _cs523_submission_report import checked_rates, rates
+
+    matrix = np.array([[42, 7, 6], [6, 13, 8], [0, 0, 13]])
+    metrics = rates(matrix)
+    assert metrics["precision"] == pytest.approx([42 / 48, 13 / 20, 13 / 27])
+    assert metrics["recall"] == pytest.approx([42 / 55, 13 / 27, 1.0])
+    assert metrics["f2"] == pytest.approx(65 / 79)
+    saved = {
+        "macro_f1": metrics["macro"], "partially_usable_f1": metrics["f1"][1],
+        "not_usable_recall": 1.0, "not_usable_precision": 13 / 27,
+        "false_rejection_rate_valid": 14 / 82,
+    }
+    assert checked_rates(matrix, saved)["false_rejected"] == 14
+    with pytest.raises(ValueError, match="confirmed 95-row cohort"):
+        rates(matrix.T)
+    with pytest.raises(ValueError, match="false_rejection_rate_valid"):
+        checked_rates(matrix, saved | {"false_rejection_rate_valid": 19 / 82})
+
+
+def test_submission_manifest_rejects_mismatched_artifact(tmp_path):
+    from _cs523_submission_report import build_publication
+
+    dataset = tmp_path / "input.csv"
+    dataset.write_bytes(b"fixture")
+    benchmark = tmp_path / "augmented-reference"
+    benchmark.mkdir()
+    (benchmark / "dataset_audit.json").write_text("{}")
+    manifest = {
+        "datasets_sha256": {"augmented": hashlib.sha256(b"fixture").hexdigest()},
+        "runs": {"augmented-reference": {"outputs_sha256": {"dataset_audit.json": "wrong"}}},
+    }
+    (tmp_path / "run_manifest.json").write_text(json.dumps(manifest))
+    output = tmp_path / "report.md"
+    with pytest.raises(ValueError, match="Artifact checksum mismatch"):
+        build_publication(dataset, tmp_path, output)
+    assert not output.exists()
 
 
 def _fixture() -> pd.DataFrame:
@@ -137,6 +178,60 @@ def test_synthetic_cannot_be_test():
 def test_missing_source_metadata_stays_unverified(tmp_path):
     df, _, _ = read_augmented(_save(tmp_path, _fixture()))
     assert df.loc[df.observation_id == "i", "numeric_mhz"].isna().all()
+
+
+def test_ambiguous_frequency_cannot_enter_confirmed_test(tmp_path):
+    data = _fixture()
+    ambiguous = data.iloc[[0] * 3].assign(
+        observation_id=["khz", "range", "negative"],
+        frequency=["10 kHz", "10–15 MHz", "-10 MHz"],
+        feature_sha256=["kk", "rr", "nn"],
+    )
+    frame, _, _ = read_augmented(_save(tmp_path, pd.concat([data, ambiguous])))
+    assert set(partitions(frame)["known"].observation_id) == {"a", "b", "c"}
+    assert frame.loc[frame.observation_id.isin(ambiguous.observation_id), "numeric_mhz"].isna().all()
+
+
+def test_augmented_schema_rejects_missing_fields_and_duplicate_headers(tmp_path):
+    path = _save(tmp_path, _fixture().drop(columns="observation_id"))
+    with pytest.raises(ValueError, match="missing required fields: .*observation_id"):
+        read_augmented(path)
+
+    path = _save(tmp_path, _fixture())
+    data = path.read_text()
+    path.write_text(data.replace("label_source,", "label,", 1))
+    with pytest.raises(ValueError, match="Duplicate CSV column names"):
+        read_augmented(path)
+
+
+def test_training_only_reviewed_record_cannot_enter_primary(tmp_path):
+    data = _fixture()
+    data.loc[data.observation_id == "a", "training_only"] = True
+    frame, _, _ = read_augmented(_save(tmp_path, data))
+    with pytest.raises(ValueError, match="held-out records cannot be training-only"):
+        partitions(frame)
+
+
+def test_report_checks_input_checksum_and_exploratory_results(tmp_path, monkeypatch):
+    import render_dashboard_augmented_report as report
+
+    csv = _save(tmp_path, _fixture())
+    audit = tmp_path / "dataset_audit.json"
+    output = tmp_path / "publication" / "report.md"
+    audit.write_text(json.dumps({"csv_sha256": "different"}))
+    with pytest.raises(ValueError, match="checksum does not match"):
+        report.render(csv, tmp_path, output, "fixture")
+
+    digest = hashlib.sha256(csv.read_bytes()).hexdigest()
+    audit.write_text(json.dumps({"csv_sha256": digest}))
+    with pytest.raises(ValueError, match="published augmented CSV"):
+        report.render(csv, tmp_path, output, "fixture")
+
+    monkeypatch.setattr(report, "PUBLISHED_CSV_SHA256", digest)
+    (tmp_path / "model_metrics.csv").write_text(f"scenario\n{PRIMARY}\n")
+    with pytest.raises(ValueError, match="--include-exploratory"):
+        report.render(csv, tmp_path, output, "fixture")
+    assert not output.parent.exists()
 
 
 def test_reject_synthetic_not_training_only(tmp_path):

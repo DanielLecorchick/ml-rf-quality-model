@@ -7,7 +7,6 @@ malicious tampering if an attacker can rewrite the manifest too.
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
 import json
 from datetime import datetime, timezone
@@ -19,16 +18,9 @@ import numpy as np
 from . import __version__
 from .dataset import WindowDataset
 from .models.adapters import RFModel, make_model
+from .provenance import sha256_file
 
 SCHEMA_VERSION = 1
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _versions() -> dict[str, str]:
@@ -78,12 +70,12 @@ def save_model_bundle(
     params = dict(parameters or {})
     if name == "inceptiontime":
         params.setdefault("backend", getattr(model, "backend", "native"))
-    source_fingerprints = {"features.py": _sha256(Path(__file__).with_name("features.py"))}
+    source_fingerprints = {"features.py": sha256_file(Path(__file__).with_name("features.py"))}
     if name == "inceptiontime" and params["backend"] == "native":
-        source_fingerprints["models/inception_local.py"] = _sha256(
+        source_fingerprints["models/inception_local.py"] = sha256_file(
             Path(__file__).parent / "models" / "inception_local.py")
     if name == "autoencoder":
-        source_fingerprints["models/adapters.py"] = _sha256(
+        source_fingerprints["models/adapters.py"] = sha256_file(
             Path(__file__).parent / "models" / "adapters.py")
     threshold = float(model.threshold)
     if not np.isfinite(threshold):
@@ -97,7 +89,7 @@ def save_model_bundle(
         "parameters": params,
         "source_sha256": source_fingerprints,
         "model_file": filename,
-        "sha256": _sha256(directory / filename),
+        "sha256": sha256_file(directory / filename),
         "decision_threshold": threshold,
         "score_is_probability": bool(model.probability),
         "class_mapping": {"0": "acceptable", "1": "poor-quality"},
@@ -132,7 +124,7 @@ def load_model_bundle(directory: Path, *, enforce_reproducibility: bool = True
     if manifest.get("model_file") != filename:
         raise ValueError("Unexpected model filename")
     path = directory / filename
-    if _sha256(path) != manifest.get("sha256"):
+    if sha256_file(path) != manifest.get("sha256"):
         raise ValueError("Model checksum does not match manifest")
     parameters = dict(manifest["parameters"])
     # Pre-v0.2 neural artifacts were backed by tsai. Preserve that architecture
@@ -144,7 +136,7 @@ def load_model_bundle(directory: Path, *, enforce_reproducibility: bool = True
         for relative, expected in manifest.get("source_sha256", {}).items():
             if relative not in ("features.py", "models/inception_local.py", "models/adapters.py"):
                 raise ValueError("Unknown source fingerprint in model manifest")
-            actual = _sha256(root / relative)
+            actual = sha256_file(root / relative)
             if actual != expected:
                 raise ValueError(f"Project source changed since training: {relative}; restore source revision")
         needed = {"xgboost": ("xgboost",), "isolation_forest": ("scikit-learn",),

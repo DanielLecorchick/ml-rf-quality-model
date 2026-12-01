@@ -1,14 +1,16 @@
 # Research progress
 
-The dashboard export provides observational PSWS pilot evidence at the whole-observation level. Synthetic window runs measure local software execution. See the [project README](../README.md) for the workflows, the [CSV pilot study](CSV_PILOT_STUDY.md) for the observed results and figures, and the [verification log](VERIFICATION.md) for the execution checks.
+The strongest current observation evidence is the confirmed 10 MHz site holdout from the augmented export. The historical binary pilot and the generated-window software measurements answer separate questions. The [documentation index](README.md) links each study and the [verification log](VERIFICATION.md) records the execution checks.
 
 | Question | Evidence available | Outstanding work |
 |---|---|---|
-| **RQ1 — Can we learn RF observation quality reliably?** | Twenty seeded site splits compare majority, logistic regression, XGBoost, and Isolation Forest. A single calendar holdout scores later days with overlapping sites. Held-out site performance varies substantially. | Collect representative sites and dates with poor and usable examples at each frequency. Reserve an independent test set. Join reviewed observations to raw I/Q and compare all five window models under a site- and observation-aware protocol. |
+| **RQ1 — Can we learn RF observation quality reliably?** | The original two-stage Isolation Forest remains the reference on the 95 confirmed observations. On this reused cohort the robust forest reduces false rejection from 19 to 15 among 82 valid recordings, and the continuous blend detects 13/13 failures with 14 false rejections. The binary v1 pilot retains its grouped and calendar evaluations. | Collect independently reviewed failures from additional sites, recover imported recording provenance, and reserve an untouched site/date test. Join reviewed observations to raw I/Q and compare the five window models with direct window labels. |
 | **RQ2 — Can predictions be fast, interpretable, reproducible, and scalable?** | FastAPI serves trusted I/Q and dashboard-feature bundles. Feature requests enforce each artifact's training schema and return the model ID, validation threshold, decision margin, and score semantics. Both feature bundles reproduced the original held-out scores after reload. Serial ASGI benchmarks measured single and batched inference. | Measure with representative real windows, varied batch sizes, and concurrent clients on target hardware. Evaluate distributed preprocessing separately, validate GPU execution, and evaluate score calibration and decision explanations. |
-| **RQ3 — Which RF features predict quality?** | The pilot reports mean XGBoost gain from training fits. Noise spectral density, baseband peak, and amplitude-related features rank highly. Label and frequency sensitivity runs expose substantial confounding. | Test feature-family ablation and ranking stability on independently reviewed, frequency-balanced sites. Audit feature extraction and units against matching waveforms. |
+| **RQ3 — Which RF features predict quality?** | The binary pilot reports training-fit XGBoost gain and paired feature-family ablations. In the cross-station study, native-level anomalies were more sensitive to KD1LE failures and integrity anomalies were more sensitive to N5BRG failures. The blend rejected six of eight WI6P recordings. The original rejected eight. | Audit receiver gain and feature units against matched RF recordings. Test ranking stability and site shift on independently reviewed, frequency-balanced sites. |
 | **RQ4 — Can alerts identify persistent station problems?** | A loopback demo aggregated simulated feature predictions by station, emitted an alert at two poor observations out of three, deduplicated a replay, suppressed an event within cooldown, and emitted again after cooldown. I/Q and simulated feature histories are isolated. | Collect incident and recovery timelines. Measure event-level recall, false alerts per station-day, time to detection, and sensitivity to insufficient data. Validate delivery against the actual external Vector contract. |
 | **RQ5 — How can we obtain and validate labeled data?** | The pilot export has a verified checksum and label source categories. The raw pipeline has label templates, a spectrogram gallery, and gap reporting. Reviewer source is strongly associated with the recorded label in the pilot. | Independently human-review the provisional assistant labels and a shared sample across sources. Document agreement, adjudication, coverage, waveform provenance, and any observation-to-window labeling rules. |
+
+The submission report also provides warm stage-one scoring latency for the three principal observation models. The Dask and binary API measurements below cover different workloads. [CS523 executive summary](EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md) · [Historical optimization](OBSERVATION_MODEL_OPTIMIZATION.md)
 
 ## Synthetic performance measurements
 
@@ -24,7 +26,7 @@ Each case ran in a fresh process and timed five calls of 84 windows after one wa
 | 2 | Dask threads | 23.542 | 27.747 | 3,392.8 | 111.6 |
 | 4 | Dask threads | 28.486 | 29.742 | 2,960.6 | 111.5 |
 
-All three cases reproduced the fixture's feature hash. Serial extraction had the highest throughput on this fixture. Distributed preprocessing and larger workloads remain unmeasured.
+All three cases reproduced the fixture's feature hash. Serial extraction had the highest throughput on this fixture. A separate workload used the verified W7LUX recording. Distributed execution remains unmeasured. [W7LUX scalability study](MODEL_EVALUATION_AND_SCALABILITY.md#when-dask-helps-or-hurts)
 
 ### FastAPI and direct model
 

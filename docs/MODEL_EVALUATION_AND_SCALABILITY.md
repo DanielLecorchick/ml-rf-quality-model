@@ -1,5 +1,7 @@
 # PSWS model diagnostics and preprocessing scalability
 
+This report covers the historical binary study and the local W7LUX workload. See the [optimization study](OBSERVATION_MODEL_OPTIMIZATION.md) for separately evaluated three-class tuning and WI6P diagnostics.
+
 The observation experiments use the reviewed dashboard export of 63 observations from 12 physical sites and the 20 v1 site-held-out seeds, 42–61. The waveform performance experiment uses 1,435 unlabeled W7LUX I/Q windows from a single observation. The [v1 CSV pilot](CSV_PILOT_STUDY.md) remains the reference for both the original held-out-site and chronological evaluations. The additional diagnostics use the saved site-held-out scores and thresholds. The full-feature ablation refits reproduced those scores, thresholds, and metrics within an absolute tolerance of `1e-12`. The ablations reuse the exact ordered train, validation, and test observation IDs from v1.
 
 ## Which models perform best
@@ -68,7 +70,6 @@ Obtain the reviewed CSV through the [v1 pilot guide](CSV_PILOT_README.md) and th
 ```bash
 uv sync --python 3.12 --locked --extra all --extra dev
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-export MPLCONFIGDIR=/tmp/rf-model-evaluation-mpl
 
 CSV=data/processed/training_dataset.csv
 BASELINE=results/model-evaluation/v1-reference
@@ -76,20 +77,16 @@ OUT=results/model-evaluation
 W7LUX=results/psws-ingestion/w7lux-185810-verified
 
 # Use the existing verified v1 directory as BASELINE if available.
-.venv/bin/python scripts/benchmark_dashboard_csv.py \
+uv run --locked --no-sync python scripts/benchmark_dashboard_csv.py \
   --csv "$CSV" --out "$BASELINE" --seeds 20
-.venv/bin/python scripts/diagnose_dashboard_csv.py \
+uv run --locked --no-sync python scripts/diagnose_dashboard_csv.py \
   --csv "$CSV" --baseline "$BASELINE" --out "$OUT/diagnostics"
-.venv/bin/python scripts/benchmark_dashboard_ablation.py \
+uv run --locked --no-sync python scripts/benchmark_dashboard_ablation.py \
   --csv "$CSV" --baseline "$BASELINE" --out "$OUT/ablation"
-.venv/bin/python scripts/benchmark_dask.py \
+uv run --locked --no-sync python scripts/benchmark_dask.py \
   --data "$W7LUX/windows.npz" --qc-report "$W7LUX/qc_report.json" \
   --workers 1 2 4 8 --repeats 15 --out "$OUT/w7lux-dask.json" --figure "$OUT/w7lux-dask.png"
 
-.venv/bin/python -m pytest -q
-.venv/bin/ruff check .
-.venv/bin/python -m compileall -q src scripts tests
-git diff --check
 ```
 
 `diagnostics/research_report.md` links the confusion matrices, per-seed precision–recall curves, variability figure and error plots. Its CSVs include frequency crossed with physical site, paired label-source sensitivity, and errors by distinct observation. `ablation/research_report.md` links the paired F1, balanced accuracy, and AP comparison figures. Its split metrics and summary contain paired deltas, seed counts, and sample standard deviations. The JSON manifests identify the inputs and environment. The Dask JSON contains raw repeat times, separate NPZ load timing, memory, selected-window and output hashes, and dependency versions. All generated results stay under ignored `results/` paths.

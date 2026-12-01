@@ -1,16 +1,18 @@
 # Local scoring API and station alerts
 
-**The service is a local demo, not an operational safety or emergency system.**
-It never calls the external Vector API and does not send any alert outside the machine.
+FastAPI provides loopback scoring and local SQLite station events. Window and observation feature
+bundles both use binary output contracts. The three-class evaluator is a research workflow.
 
-Install serving and model dependencies with `uv sync --locked --extra serve --extra xgboost`.
-Run `rf-quality train ...` first to create a trusted window model artifact.
+Use the full project installation or install the XGBoost and serving extras with
+`uv sync --python 3.12 --locked --extra serve --extra xgboost`. The [smoke test](../README.md#install-and-run-a-private-data-free-smoke-test)
+creates the trusted window bundle and synthetic I/Q used below. Activate the environment before
+using the bare `rf-quality` and `python` commands.
 
 Start on loopback only:
 
 ```bash
 rf-quality serve \
-  --model results/synthetic-validation/seed-42/xgboost/artifact \
+  --model results/smoke/seed-42/xgboost/artifact \
   --alert-db results/local_alerts.sqlite --port 8000 \
   --min-windows 5 --poor-fraction 0.6 \
   --history-windows 20 --cooldown-seconds 3600
@@ -41,7 +43,7 @@ Example client using an already prepared NPZ:
 ```python
 import numpy as np
 import requests
-with np.load("data/processed/synthetic.npz") as d:
+with np.load("data/processed/smoke.npz", allow_pickle=False) as d:
     signal = d["signals"][0]
     payload = {"station_id": str(d["station_ids"][0]),
                "window_id": str(d["window_ids"][0]),
@@ -52,9 +54,8 @@ print(requests.post("http://127.0.0.1:8000/predict", json=payload, timeout=15).j
 Alert policy uses a sliding window of the latest `history_windows` station predictions and emits
 an event when at least `min_windows` exist and the predicted poor fraction meets or exceeds
 `poor_fraction`. A cooldown suppresses repeated events. `window_id` deduplication is persisted
-in the local SQLite database; there are no webhooks, emails, or Vector integration.
-For a real deployment, add authentication, centralized data controls, independent alert validation,
-monitoring, and false-alarm analysis before allowing access outside loopback.
+in the local SQLite database. Operational deployment requires authentication, centralized data
+controls, monitoring, and independently validated incident and false-alarm performance.
 
 The response includes the 22 model input feature values, the quality class,
 model score, decision threshold and local station status. `confidence_score` is
@@ -62,9 +63,8 @@ provided only for the probability-like classifier outputs and is **uncalibrated*
 For anomaly-based models it is `null`. Never present it as an error probability
 without calibration data and an independent validation study.
 
-Optional `rf-quality alert-dispatch` examines the local SQLite alert outbox
-without making network requests by default. `--confirm-send` enables an opt-in
-generic HTTPS receiver. It is *not* a verified Vector protocol implementation.
+The separate `rf-quality alert-dispatch` command previews the local outbox by default.
+`--confirm-send` enables an opt-in generic HTTPS receiver. Live Vector integration remains unverified.
 Use `rf-quality alert-dispatch --help` for the interface. The verification guide shows
 how to measure local ASGI request latency and direct model throughput.
 

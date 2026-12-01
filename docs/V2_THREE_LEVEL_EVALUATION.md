@@ -1,7 +1,8 @@
 # PSWS dashboard v2 — three-level evaluation
 
-The original 63-observation v1 baseline is unchanged. The expanded v2 export is **not**
-merely a larger version of that binary task. It distinguishes:
+This guide reproduces the reviewed v2 export. The [binary v1 pilot](CSV_PILOT_STUDY.md)
+and the [augmented confirmed 10 MHz benchmark](EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md)
+have their own cohorts and reports. The v2 labels distinguish three usability states.
 
 | Label | Scientific meaning | Downstream decision |
 |---|---|---|
@@ -18,7 +19,8 @@ usable-vs-partial classifier trained on valid observations. The third rejection 
 uses Isolation Forest fitted on **usable and partially usable** examples. Thus
 interference by itself is not treated as failure. A majority-class model is included.
 
-All three-class models use fixed, declared configurations and class weighting.
+All three-class policies use fixed, declared configurations. Logistic regression and
+XGBoost use training class weights.
 The study uses leave-one-physical-site-out folds; it does not use outer test folds
 for model tuning. Because v2 has only two stations with any truly failed data, the
 original three-way v1 site-disjoint train/validation/test cannot be constructed.
@@ -31,11 +33,13 @@ artifacts; independently review evidence before using automatic rejection.
 
 ## Run
 
-Copy `scripts/benchmark_dashboard_v2.py` into the project and use the committed lock:
+Obtain the reviewed `training_dataset_v2.csv` from the project team. Run the included
+script from the repository root. Supply the original binary export for the optional
+label reconciliation.
 
 ```bash
 uv sync --python 3.12 --locked --extra xgboost --extra dev
-uv run --locked --extra xgboost python scripts/benchmark_dashboard_v2.py \
+uv run --locked --no-sync python scripts/benchmark_dashboard_v2.py \
   --csv data/processed/training_dataset_v2.csv \
   --v1 data/processed/training_dataset.csv \
   --out results/model-evaluation/v2-three-level

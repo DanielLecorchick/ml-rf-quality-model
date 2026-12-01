@@ -1,177 +1,201 @@
-# Executive summary — Augmented PSWS RF observation quality assessment
+# Scalable Machine Learning for RF Observation Quality Assessment
 
-**Date:** November 30, 2026
+**University of Alabama · CS523 final project · Executive summary**
 
-**Purpose:** Results from the newly supplied `training_dataset_augmented_80.csv` using the existing PSWS three-level RF-quality policies, plus targeted modeling refinements.
+The project evaluates whether compact RF measurements can distinguish usable, partially usable and failed observations across receiving stations. On the 95 confirmed 10 MHz recordings, the continuous anomaly blend had the strongest observed result among the confirmed-only policies evaluated here. It caught **13/13** failures and falsely rejected **14/82** valid recordings. The cohort has been studied repeatedly and all failures came from two physical sites. Keep the original two-stage Isolation Forest as the research reference and evaluate the blend prospectively on new sites.
 
-**Repository:** [DanielLecorchick/ml-rf-quality-model](https://github.com/DanielLecorchick/ml-rf-quality-model)
+## 1. Dataset and validity
 
-**Source commit inspected:** `61f673cb2e977a575c2b48013e23a53b756c831f`
+| Source | Total | Usable | Partially usable | Not usable |
+|---|---:|---:|---:|---:|
+| Reviewed | 96 | 55 | 28 | 13 |
+| Folder-labeled imports | 91 | 45 | 28 | 18 |
+| Synthetic | 73 | 0 | 24 | 49 |
 
-**Dataset SHA-256:** `54d1e83ffac7933510c98dcedfd448dd280cc411abfcadf015382b91b425ef46`
+![Observation counts by provenance and class](figures/cs523-submission/dataset_composition.png)
 
-**Modeling code:** `scripts/benchmark_dashboard_augmented.py` (companion report-rendering script included)
+The confirmed real-data benchmark consists of **95 reviewed, frequency-confirmed 10 MHz recordings across 11 physical sites**. It contains 55 usable, 27 partially usable and 13 not usable recordings. One reviewed 15 MHz observation is outside the benchmark. Folder labels describe the imported data's categories. The 91 imports have no verified site or frequency metadata. The 73 synthetic rows include 65 distinct feature fingerprints and 39 records with known imported parents.
 
-## Executive decision
+The runners validate class labels and provenance, use an allowlist of compact RF summaries, and screen feature columns and fit preprocessing within training partitions. Median imputation where applicable, log scales and robust scaling are learned in the fit. Known observation IDs, declared hashes and RF fingerprints are checked across relevant holdouts. Synthetic training additions preserve parent separation, exclude unmatched parent-dependent samples where required by the protocol, and are deduplicated for the historical comparisons. Synthetic rows never enter real-data testing. [Data and label provenance](../data/README.md) · [Optimization protocol](OBSERVATION_MODEL_OPTIMIZATION.md)
 
-**Promising proof of concept, but the added training data is not yet certified for station-independent 10 MHz evaluation.** The best credible metadata-confirmed benchmark still uses the 95 reviewed 10 MHz observations from 11 physical-site groups. Its original two-stage Isolation Forest obtained **macro F1 0.638**, detected **12/13 unusable observations (92.3% recall)**, and falsely rejected **19/82 scientifically valid observations (23.2%)**.
+## 2. Evaluation methodology
 
-Adding the 91 imported folder-labeled records to *training* yielded an exploratory two-stage logistic result of **macro F1 0.812; failure recall 100.0%; false rejection 1.2%** on the same 95 known-site test rows. Adding both imported data and deduplicated synthetic records yielded multiclass XGBoost **macro F1 0.781; failure recall 92.3%; false rejection 0.0%**. **Do not represent either as a verified generalization gain** until the imported station identities and frequencies are recovered. Unknown station overlap could invalidate the purported independent-site boundary.
+The outer evaluation holds out each physical site in turn, including the co-located KD1LE nodes as one group. Each confirmed observation contributes one held-out prediction per model. The common confirmed-only second stage is a balanced logistic classifier for usable versus partially usable, fitted on valid training rows. The original first-stage forest learns from both valid classes and uses its original decision boundary. The two new anomaly policies use a 20% false rejection budget in pooled **inner held-out valid-site scores**. This is a calibration target, and the outer site rejection rate can exceed it. Each fold's thresholds and weights are fitted without outer labels. Failure metrics use not usable as positive. False rejection divides valid recordings predicted not usable by all 82 valid recordings. Zero predicted positives receive zero precision.
 
-The newly supplied CSV contains **260 rows** but not 260 independent, frequency-confirmed, human-reviewed examples. Synthetic records are training-only and never appear in scored real test sets.
+The separate historical three-class v2 export had 92 rows and 12 physical-site groups. Its two-stage Isolation Forest had macro F1 0.572 and failure recall 84.6%. The historical export has its own cohort and split manifest. [Historical v2 report](V2_THREE_LEVEL_EVALUATION.md)
 
-## 1. Data audit and provenance
+## 3. Confirmed 10 MHz results
 
-| Population | Records | Usable | Partially usable | Not usable | Test eligibility |
-|---|---:|---:|---:|---:|---|
-| Reviewed export (`human`) | 96 | 55 | 28 | 13 | Only 95 frequency-confirmed 10 MHz rows enter primary LOSO; one 15 MHz row excluded |
-| Imported folder labels (`human-folder`) | 91 | 45 | 28 | 18 | Not eligible for verified site-held-out 10 MHz testing: site and frequency unknown |
-| Artificially constructed (`synthetic`) | 73 | 0 | 24 | 49 | **Training-only**; construction labels are not independent human reviews |
-| **Total** | **260** | **100** | **80** | **80** | **95** eligible for the primary known-site test |
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Original Isolation Forest | 12/13 | 0.387 | 0.723 | 19/82 (23.2%) | 0.638 | 0.545 |
+| Log + robust Isolation Forest | 12/13 | 0.444 | 0.759 | 15/82 (18.3%) | 0.651 | 0.533 |
+| Continuous anomaly blend | 13/13 | 0.481 | 0.823 | 14/82 (17.1%) | 0.673 | 0.553 |
 
-![Label composition by source](figures/augmented-quality/01_labels_by_source.png)
+![Macro F1 and the failure-detection versus false-rejection comparison](figures/cs523-submission/model_comparison.png)
 
-*Figure 1 — Exact label counts by source.* The apparent class balance relies heavily on constructed examples, particularly **49/80 failed labels from synthetic rows**. Only 31 non-synthetic failed examples exist, with 18 of those coming from imported folders of unverified station and frequency.
+The left panel compares macro F1 over all three classes. The right panel shows counts on the same 95 held-out recordings. An improvement on these observations does not estimate change on new failure sites.
 
-![Metadata coverage](figures/augmented-quality/02_metadata_coverage.png)
+| Policy | Class | Precision | Recall | F1 |
+|---|---|---:|---:|---:|
+| Original Isolation Forest | Usable | 0.894 | 0.764 | 0.824 |
+| Original Isolation Forest | Partially usable | 0.706 | 0.444 | 0.545 |
+| Original Isolation Forest | Not usable | 0.387 | 0.923 | 0.545 |
+| Log + robust Isolation Forest | Usable | 0.860 | 0.782 | 0.819 |
+| Log + robust Isolation Forest | Partially usable | 0.667 | 0.444 | 0.533 |
+| Log + robust Isolation Forest | Not usable | 0.444 | 0.923 | 0.600 |
+| Continuous anomaly blend | Usable | 0.875 | 0.764 | 0.816 |
+| Continuous anomaly blend | Partially usable | 0.650 | 0.481 | 0.553 |
+| Continuous anomaly blend | Not usable | 0.481 | 1.000 | 0.650 |
 
-*Figure 2 — Metadata completeness.* The verified 10 MHz test uses 95 reviewed rows (55 usable, 27 partially usable, 13 failed). One reviewed row is explicitly 15 MHz and excluded. The 91 imported and 73 synthetic rows (164 total) lack station and frequency. **Do not silently assume they are 10 MHz.**
+**Confusion counts.** Each triple follows predicted usable, partially usable, then not usable.
 
-### Provenance and data integrity
+| Policy | True usable | True partially usable | True not usable |
+|---|---|---|---|
+| Original Isolation Forest | 42 · 5 · 8 | 4 · 12 · 11 | 1 · 0 · 12 |
+| Log + robust Isolation Forest | 43 · 6 · 6 | 6 · 12 · 9 | 1 · 0 · 12 |
+| Continuous anomaly blend | 42 · 7 · 6 | 6 · 13 · 8 | 0 · 0 · 13 |
 
-- **127 RF feature fields** and **27 predeclared compact candidate summaries**; 12 rows have missing values among compact candidates (192 missing compact cells). Feature selection, imputation, and scaling are done within each training partition.
-- The file contains **73 synthetic rows but 65 unique synthetic feature fingerprints**; nine flatline examples have identical fingerprints and were deduplicated *for training* so they are not over-weighted as independent examples.
-- **39 synthetic records are explicitly derived from imported parent recordings**, with parent IDs and source checksums. Parent/source exclusion and exact fingerprint checks were implemented; these do not replace actual station identity checks.
-- Imported labels are **folder-assigned** (`human-folder`), rather than documented independent expert adjudications. All reviewer fields are blank. Source-specific labeling differences and recording provenance must be reviewed.
-- Missing-feature patterns can correlate with failures. Several reviewed failed recordings have many missing feature columns. No target labels, station names, reviewer metadata, or frequency fields enter the predictors.
+![Confusion matrices for the original Isolation Forest, log and robust Isolation Forest, and continuous blend](figures/cs523-submission/confusion_matrices.png)
 
-![RF RMS feature distributions by source](figures/augmented-quality/07_rms_amplitude_source_shift.png)
+### Optimization and controls
 
-*Figure 3 — Native RMS amplitude on a log scale.* The synthetic failures include amplitude ranges not represented by the normal reviewed failures. This creates a real risk that models identify the synthetic construction process rather than real failure mechanisms. Absolute amplitude alone is not a valid failure criterion.
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw score, calibrated cutoff | 12/13 | 0.400 | 0.732 | 18/82 (22.0%) | 0.639 | 0.512 |
+| Log + bounded Isolation Forest | 7/13 | 0.368 | 0.493 | 12/82 (14.6%) | 0.579 | 0.500 |
+| Signal integrity alone | 5/13 | 0.238 | 0.342 | 16/82 (19.5%) | 0.514 | 0.476 |
+| Native level alone | 10/13 | 0.455 | 0.676 | 12/82 (14.6%) | 0.658 | 0.582 |
 
-## 2. Evaluated models and safeguards
+Earlier 20% valid-only Isolation Forest calibration saved one false rejection and decreased partial-class F1 from 0.545 to 0.512. The historical supervised and hybrid selections did not recover a confirmed failure. The final run preserves those archived results and replays the locked 20% supervised selections without repeating the search.
 
-**Available inputs:** This CSV contains observation-level RF summaries, *not* raw Digital RF / I/Q windows. We ran the repository's existing summary-feature models—majority, logistic regression, XGBoost, and Isolation Forest, including the two-stage designs. The waveform-only CNN/InceptionTime, MultiROCKET, and convolutional autoencoder **cannot be scientifically run on this CSV alone**. Their original `(N,2,T)` I/Q input and independently reviewed window labels are not present.
+The log + robust forest uses training-fitted log transforms for heavy-tailed, nonnegative measures, median imputation and IQR scaling. It changes within-site score order in seven of 11 folds, retains the original 12 detections, and reduces false rejection by four. The continuous blend separately models native level and signal integrity. It aligns component scores with valid training medians and IQRs, downweights the family with larger score drift across valid inner held-out sites, and calibrates the weighted score on those inner valid holdouts. Its score order changes in nine folds. At N5BRG, the original and blend both rank failures above valid recordings, but the blend rejects more valid recordings at its fitted operating point. KD1LE has no within-site valid comparator. [Cross-station study and ranking analysis](CROSS_STATION_GENERALIZATION.md)
 
-**Primary evaluation:** hold out each of the 11 confirmed physical-site groups once; fit the model only on other known 10 MHz reviewed observations; aggregate exactly one held-out prediction per known 10 MHz row. Primary baseline hyperparameters and thresholds are unchanged from `benchmark_dashboard_v2.py`. All labels, test metrics, confusion matrices, and added source counts are saved as aggregate outputs; no individual laboratory records are distributed with this report.
+<details>
+<summary>Original augmented confirmed-only controls</summary>
 
-**Exploratory sources:** additional cases append folder-labeled real recordings, deduplicated synthetic records, or unparented synthetic records **only to training in each outer known-site fold**. Exact observation-ID, parent-ID, source-checksum, and RF-fingerprint overlap exclusions are enforced. **These measures cannot rule out real-world station overlap** when the imported station field is blank. Thus these cases are sensitivity studies, not valid final proofs of new-station generalization.
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Majority class | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.244 | 0.000 |
+| Multiclass logistic | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| Multiclass XGBoost | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.365 | 0.478 |
+| Two-stage logistic | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| Two-stage XGBoost | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| In-fit Isolation Forest q90 | 5/13 | 0.278 | 0.357 | 13/82 (15.9%) | 0.550 | 0.500 |
+| In-fit Isolation Forest q95 | 1/13 | 0.125 | 0.083 | 7/82 (8.5%) | 0.470 | 0.500 |
+| In-fit Isolation Forest robust q90 | 5/13 | 0.278 | 0.357 | 13/82 (15.9%) | 0.550 | 0.500 |
+| OOF-calibrated logistic | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| OOF-calibrated XGBoost | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
 
-**Refinement trials:** Isolation Forest 90th/95th percentiles of the anomaly scores of valid *training* rows, a robust-scaled anomaly variant, and supervised inner training-only stratified out-of-fold thresholds. The inner stratified folds are not independent physical-site validation because the 13 real failed examples come from only two sites. Parameters were not selected from outer test results, and no claims of validated deployment thresholds are made.
+</details>
 
-## 3. Results on confirmed 10 MHz, known-site holdouts
+### Supervised failure recall
 
-| Model | Macro F1 | Failure recall | Failure precision | False rejection | Partial F1 | Site macro F1 (mean ± SD) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| majority | 0.244 | 0.0% | 0.0% | 0.0% | 0.000 | 0.218 ± 0.117 |
-| multiclass logistic | 0.441 | 0.0% | 0.0% | 0.0% | 0.542 | 0.339 ± 0.176 |
-| multiclass xgboost | 0.365 | 0.0% | 0.0% | 0.0% | 0.478 | 0.257 ± 0.167 |
-| two stage logistic | 0.441 | 0.0% | 0.0% | 0.0% | 0.542 | 0.339 ± 0.176 |
-| two stage xgboost | 0.441 | 0.0% | 0.0% | 0.0% | 0.542 | 0.339 ± 0.176 |
-| two stage isolation forest | 0.638 | 92.3% | 38.7% | 23.2% | 0.545 | 0.368 ± 0.170 |
-| two stage iforest q90 | 0.550 | 38.5% | 27.8% | 15.9% | 0.500 | 0.385 ± 0.171 |
-| two stage iforest q95 | 0.470 | 7.7% | 12.5% | 8.5% | 0.500 | 0.351 ± 0.177 |
-| two stage iforest robust q90 | 0.550 | 38.5% | 27.8% | 15.9% | 0.500 | 0.385 ± 0.171 |
-| two stage logistic oof | 0.441 | 0.0% | 0.0% | 0.0% | 0.542 | 0.339 ± 0.176 |
-| two stage xgboost oof | 0.441 | 0.0% | 0.0% | 0.0% | 0.542 | 0.339 ± 0.176 |
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Tuned logistic | 0/13 | 0.000 | 0.000 | 5/82 (6.1%) | 0.423 | 0.542 |
+| Tuned XGBoost | 0/13 | 0.000 | 0.000 | 1/82 (1.2%) | 0.437 | 0.542 |
+| Logistic, valid-only cutoff | 0/13 | 0.000 | 0.000 | 16/82 (19.5%) | 0.381 | 0.526 |
+| Bounded logistic, valid-only cutoff | 0/13 | 0.000 | 0.000 | 16/82 (19.5%) | 0.381 | 0.526 |
+| XGBoost, valid-only cutoff | 0/13 | 0.000 | 0.000 | 8/82 (9.8%) | 0.437 | 0.561 |
 
-*Macro F1 is computed on the pooled held-out predictions; site macro F1 (mean ± sample SD) describes variability across 11 heterogeneous held-out site groups. These are different aggregations, and site folds often contain only one class. All F1 scores are unitless. False rejection = fraction of the 82 genuinely usable or partially usable observations labeled `not-usable`.*
+The confirmed-only logistic and XGBoost fits learned patterns at the only failure site available when the other failure site was held out. Their inner failure scores were high. At KD1LE, held-out tuned scores were at most 0.026 for logistic and about 0.040 for XGBoost. At N5BRG, logistic ranked every failure below every valid observation. XGBoost ranked them below or tied with valid observations. The logistic score extrapolated to near-flat recordings with day-long zero runs and underflowed to zero. Training-only cutoff and clipping checks still caught zero confirmed failures. The replay verified class orientation, feature screening, saved cutoffs and decisions. These results chiefly reflect a failure-pattern transfer problem across the two observed sites. [Supervised diagnosis and score distributions](SUPERVISED_FAILURE_RECALL.md)
 
-![Primary classification results](figures/augmented-quality/03_primary_model_comparison.png)
+### Physical sites
 
-*Figure 4 — Comparison of the six pre-existing policies and five targeted refinement policies on the confirmed 10 MHz holdouts.* Supervised models still have 0% failed-observation recall without imported training data. The original Isolation Forest remains the strongest overall verified-reference policy by pooled macro F1.
+| Physical site | Actual valid / failed | Original false / caught | Log + robust false / caught | Blend false / caught |
+|---|---:|---:|---:|---:|
+| AA6BD | 10 / 0 | 1 / 0 | 1 / 0 | 0 / 0 |
+| AB1XB Node 33 DRF | 10 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| KB1HFT Node S000043 (DRF) | 10 / 0 | 3 / 0 | 2 / 0 | 1 / 0 |
+| KC4LE_G1_Node60_DRF | 10 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| KD1LE (co-located nodes) | 0 / 9 | 0 / 8 | 0 / 8 | 0 / 9 |
+| KE9SA Grape DRF S48 | 7 / 0 | 1 / 0 | 1 / 0 | 0 / 0 |
+| N5BRG-Grape1 | 4 / 4 | 1 / 4 | 1 / 4 | 3 / 4 |
+| N6RFM/5 | 5 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| W7LUX | 9 / 0 | 1 / 0 | 1 / 0 | 1 / 0 |
+| WA9TKK | 9 / 0 | 3 / 0 | 3 / 0 | 2 / 0 |
+| WI6P GRAPE1_DRF | 8 / 0 | 8 / 0 | 5 / 0 | 6 / 0 |
 
-### Main confusion matrix and station errors
+Each result cell gives false rejections among the site's valid recordings and detections among its failures. WI6P contained eight valid observations. False rejections were eight for the original, five for log + robust and six for the blend. The blend recovered one KD1LE failure and raised false rejection at N5BRG from one to three of four valid observations.
 
-**Reference two-stage Isolation Forest confusion matrix** (rows = actual, columns = predicted, in order usable / partial / not usable):
+![Per-site false rejections, with valid denominators shown](figures/cs523-submission/site_false_rejections.png)
 
-```text
-[[42  5  8]
- [ 4 12 11]
- [ 1  0 12]]
-```
+![False rejections among eight valid WI6P records](figures/cs523-submission/wi6p_comparison.png)
 
-It correctly detects **12 of 13** true failed observations and incorrectly rejects **19 of 82 valid** observations. Recall and false-rejection trade off sharply as anomaly cutoffs change.
+![Failure detections for KD1LE and N5BRG by anomaly approach](figures/cs523-submission/failure_site_detection.png)
 
-![Per-site error distribution](figures/augmented-quality/06_reference_errors_by_station.png)
+### Inference timing
 
-*Figure 5 — Where the reference Isolation Forest fails.* The model incorrectly rejects **all eight WI6P observations**. This points to domain or station-specific shift. The chart also exposes the distribution of errors among the other groups, including the one missed KD1LE failure.
+| Policy | Median site p50 (ms) | Median site p95 (ms) |
+|---|---:|---:|
+| Original Isolation Forest | 1.85 | 1.91 |
+| Log + robust Isolation Forest | 2.93 | 3.02 |
+| Continuous anomaly blend | 5.15 | 5.27 |
 
-### Refinement outcome
+Timing used 20 warm repeats for each of 11 site batches (5–10 observations). Values are medians of per-site latency percentiles on this CPU run. They include the fitted first-stage transforms and forest scores, plus score combination for the blend. They exclude RF feature extraction, bandwidth ratio creation, fitting, calibration, the second stage, and API serving.
 
-- Training-only quantile cutoffs reduced valid false rejection from **23.2%** to **15.9%** (q90) or **8.5%** (q95), but failure recall fell from **92.3%** to **38.5%** or **7.7%** respectively. These changes were **not a net improvement**.
-- Robust scaling at q90 produced the same measured pooled performance as the ordinary q90 variant in this run.
-- Supervised threshold selection from training-only, row-stratified out-of-fold predictions **did not rescue the 0% failure recall** in the verified-reference evaluation. With failures concentrated in two physical sites, a reliable separate failure-site tuning fold is not presently available.
+## 4. Exploratory imported and synthetic training
 
-## 4. Exploratory results using newly imported and synthetic training data
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Fixed logistic, confirmed only | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| Fixed logistic + valid imports | 0/13 | 0.000 | 0.000 | 0/82 (0.0%) | 0.441 | 0.542 |
+| Fixed logistic + failure imports | 13/13 | 0.765 | 0.942 | 4/82 (4.9%) | 0.759 | 0.615 |
+| Fixed logistic + all imports | 13/13 | 0.929 | 0.985 | 1/82 (1.2%) | 0.796 | 0.615 |
+| Tuned logistic + imports | 12/13 | 1.000 | 0.938 | 0/82 (0.0%) | 0.795 | 0.604 |
+| Tuned XGBoost + imports | 9/13 | 1.000 | 0.738 | 0/82 (0.0%) | 0.737 | 0.571 |
 
-**Same 95 confirmed 10 MHz held-out test records for each scenario.** The added training sources have unknown station and/or frequency, and their possible overlap with test sites has not been excluded.
+Fixed logistic uses the same 0.5 stage-one cutoff and confirmed-trained second stage in all four source conditions. Failure detection improves when imports contain examples labeled as failures. Valid imports alone leave failure recall at zero. The fixed and tuned import experiments have distinct fitting and calibration protocols. Imported failure examples include low native level and shorter zero runs than the day-long N5BRG failures. At N5BRG, adding imported failures changed the fixed logistic score ordering from every held-out failure below the valid examples to every failure above them.
 
-| Extra training data | Model | Macro F1 | Failure recall | False rejection | Partial F1 |
-|---|---|---:|---:|---:|---:|
-| 91 imported folder-labeled | multiclass xgboost | 0.720 | 69.2% | 0.0% | 0.545 |
-| 91 imported folder-labeled | two stage logistic | 0.812 | 100.0% | 1.2% | 0.640 |
-| 91 imported folder-labeled | two stage isolation forest | 0.515 | 30.8% | 11.0% | 0.455 |
-| 91 imported + 65 unique synthetic | multiclass xgboost | 0.781 | 92.3% | 0.0% | 0.582 |
-| 91 imported + 65 unique synthetic | two stage logistic | 0.758 | 76.9% | 0.0% | 0.553 |
-| 91 imported + 65 unique synthetic | two stage isolation forest | 0.569 | 30.8% | 4.9% | 0.524 |
-| 31 unique unparented synthetic | multiclass xgboost | 0.443 | 23.1% | 4.9% | 0.385 |
-| 31 unique unparented synthetic | two stage logistic | 0.575 | 23.1% | 0.0% | 0.571 |
-| 31 unique unparented synthetic | two stage isolation forest | 0.638 | 92.3% | 23.2% | 0.545 |
+![Failure detections and false rejections for training-source contrasts](figures/cs523-submission/imported_training.png)
 
-![Failure detection and rejection tradeoff](figures/augmented-quality/04_failure_recall_vs_false_rejection.png)
+All 91 imports have distinct declared source hashes, but their station and frequency cannot be verified from available metadata or hashes. Exact ID and fingerprint checks do not establish independent sites. Report these results as exploratory training-transfer evidence on the confirmed holdouts. [Source coverage and provenance audit](CROSS_STATION_GENERALIZATION.md#local-provenance-audit)
 
-*Figure 6 — Failure recall versus false rejection across selected policies. Comparison occurs on the same 95 known-site records, but the added-record scenarios may contain unknown physical-site overlap and are not accepted independent-site validations.*
+The separate reverse source-block experiment tests on all 91 folder-labeled imports. Multiclass XGBoost achieved macro F1 0.795 and failure recall 88.9% against the folder categories. The reference runner saves this comparison separately in `source_block_metrics.csv`.
 
-![Three confusion matrices](figures/augmented-quality/05_three_confusion_matrices.png)
+<details>
+<summary>Historical augmented training runs, also exploratory</summary>
 
-*Figure 7 — Confusion matrices for the reference Isolation Forest, imported-trained logistic model, and imported-plus-synthetic-trained XGBoost. All correspond to the same 95 true 10 MHz records; the two augmented conditions are provisional.* The imported-only logistic model detected **13/13 failures and rejected 1/82 valid** observations. The combined-data XGBoost detected **12/13 failures and rejected 0/82 valid** observations. These attractive numbers make provenance recovery a high priority; they do **not** justify a claim of production readiness.
+These variants refit on the indicated added training source and test on the same 95 reviewed recordings. Their protocols differ from the fixed-cutoff source contrasts above.
 
-### Reverse, cross-source stress test (not an external frequency-verified test)
+| Policy | Failure recall | Failure precision | Failure F2 | False rejection | Macro F1 | Partial F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| Imports / multiclass XGBoost | 9/13 | 1.000 | 0.738 | 0/82 (0.0%) | 0.720 | 0.545 |
+| Imports / two-stage logistic | 13/13 | 0.929 | 0.985 | 1/82 (1.2%) | 0.812 | 0.640 |
+| Imports / two-stage Isolation Forest | 4/13 | 0.308 | 0.308 | 9/82 (11.0%) | 0.515 | 0.455 |
+| Imports + synthetic / multiclass XGBoost | 12/13 | 1.000 | 0.938 | 0/82 (0.0%) | 0.781 | 0.582 |
+| Imports + synthetic / two-stage logistic | 10/13 | 1.000 | 0.806 | 0/82 (0.0%) | 0.758 | 0.553 |
+| Imports + synthetic / two-stage Isolation Forest | 4/13 | 0.500 | 0.333 | 4/82 (4.9%) | 0.569 | 0.524 |
+| Unparented synthetic / multiclass XGBoost | 3/13 | 0.429 | 0.254 | 4/82 (4.9%) | 0.443 | 0.385 |
+| Unparented synthetic / two-stage logistic | 3/13 | 1.000 | 0.273 | 0/82 (0.0%) | 0.575 | 0.571 |
+| Unparented synthetic / two-stage Isolation Forest | 12/13 | 0.387 | 0.723 | 19/82 (23.2%) | 0.638 | 0.545 |
 
-As an additional sensitivity check, models fitted on all 95 confirmed 10 MHz observations scored the **91 folder-labeled imported observations as a single held-out source block**. Their station IDs and frequencies remain unknown, and the labels originate from folder membership; these are **cross-source diagnostics, not a substitute for site-held-out or prospective testing**.
+</details>
 
-| Model | Macro F1 | Failure recall | Failure precision | False rejection | Partial F1 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| multiclass xgboost | 0.795 | 88.9% | 94.1% | 1.4% | 0.679 |
-| two stage logistic | 0.697 | 33.3% | 100.0% | 0.0% | 0.787 |
-| two stage logistic oof | 0.697 | 33.3% | 100.0% | 0.0% | 0.787 |
-| two stage isolation forest | 0.673 | 44.4% | 53.3% | 9.6% | 0.731 |
-| two stage iforest q90 | 0.613 | 22.2% | 44.4% | 6.8% | 0.764 |
+## 5. Conclusion and threats to validity
 
-![Cross-source imported block performance](figures/augmented-quality/08_imported_source_block.png)
+The original Isolation Forest remains the archived reference. The continuous blend produced the strongest confirmed-only trade-off observed in this study, with one more failure detected and five fewer false rejections. Its 13/13 recall represents nine failures at KD1LE and four at N5BRG on a cohort that informed the research questions. Eleven overall sites cannot compensate for only two independent failure-site groups. Receiver gain, acquisition conditions and missing measurements can differ by site. Establish a prospective validation cohort with additional failure sites, record receiver and acquisition context, verify the import metadata crosswalk, and lock the candidate and acceptance criteria before scoring it.
 
-*Figure 8 — Performance on the imported folder-labeled source block.* Strong or weak performance here cannot establish behavior at an independent 10 MHz station because station and frequency provenance is incomplete.
-
-## 5. Interpretation and recommendations
-
-1. **Request lab metadata first:** obtain station ID, channel frequency, capture timestamp/source archive, and physical-site grouping for all 91 imported recordings. Confirm which are genuinely 10 MHz before re-running the primary benchmark. This is the highest-value action for scientific credibility.
-2. **Keep synthetic strictly training-only:** the 73 construction-labeled examples are useful stress tests but may encode unrealistically extreme signal amplitudes. Group all 39 parent-derived examples with their original recordings and deduplicate identical feature fingerprints; never score synthetic rows as an independent real-data test.
-3. **Retain the reference as the defensible result:** 0.638 macro F1, 92.3% failure recall, 23.2% false rejection on 95 verified 10 MHz known-site holdouts. It is exploratory because failure cases occupy only two physical sites.
-4. **Do not replace the API contract yet:** the repository's current FastAPI feature endpoint serves binary artifacts, and the three-class policies in this study are evaluators, **not serialized, tested three-class API bundles**. Version the response schema and station alert semantics only after provenance and threshold validation.
-5. **Investigate WI6P and the missingness signal:** all eight WI6P rows were falsely rejected in the reference. Review receiver gain, station calibration, and spectral/continuity features before concluding that low amplitude or interference alone causes failure.
-6. **Validate future refinements against new real stations:** when the lab storage migration makes more records available, collect failed cases from multiple independent sites. Reserve a genuinely untouched site/date test set for the final model selection.
+The feature-based three-class evaluator is an offline research workflow. The raw Digital RF/I/Q window models are a separate workflow. The current FastAPI feature endpoint serves binary inference, and the station alert demonstration is local and simulated. [Local API](LOCAL_API.md) · [Raw ingestion](PSWS_INGESTION.md)
 
 ## 6. Reproducibility and delivery
 
-**Source dataset:** `training_dataset_augmented_80.csv` (SHA-256 above). Never commit the laboratory CSV, individual observation predictions, station-source paths, or derivative private I/Q data. The generated executive summary and aggregate plots are safe to review before committing.
+The run used seed **42**, Python **3.12.3**, and **numpy 2.3.5, pandas 3.0.6, scipy 1.17.1, scikit-learn 1.7.2, xgboost 3.4.1, matplotlib 3.11.2, joblib 1.6.0, threadpoolctl 3.8.0** on Linux x86_64. The Git HEAD was `1bc5cabbfbc24738eb1a912d468ed146986aa7ee`. The run used the local checkout and its uncommitted research code. `run_manifest.json` records the actual source, lockfile, dataset, saved tuning input and output checksums, and the commands for each run. The augmented CSV SHA-256 is `54d1e83ffac7933510c98dcedfd448dd280cc411abfcadf015382b91b425ef46`.
+
+From the repository root, with the lab dataset and archived tuned-study artifacts available:
 
 ```bash
-# Existing repository with Python 3.12, uv, and its committed lockfile
-uv sync --python 3.12 --locked --extra xgboost --extra dev
-uv run --locked --extra xgboost python scripts/benchmark_dashboard_augmented.py \
+uv lock --check
+uv sync --locked --python 3.12 --extra all --extra dev
+uv run --locked --no-sync python scripts/reproduce_cs523_submission.py \
   --csv data/processed/training_dataset_augmented_80.csv \
-  --out results/augmented-10mhz --include-exploratory
-uv run --locked --extra xgboost python scripts/render_dashboard_augmented_report.py \
+  --prior-study results/model-optimization/augmented-tuning-10mhz \
+  --out results/cs523-submission-replay
+uv run --locked --no-sync python scripts/render_dashboard_augmented_report.py \
   --csv data/processed/training_dataset_augmented_80.csv \
-  --results results/augmented-10mhz \
-  --out docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md
-uv run --locked --extra xgboost --extra dev python -m pytest -q
-uv run --locked --extra xgboost --extra dev ruff check .
+  --submission-run results/cs523-submission-replay \
+  --out results/cs523-submission-replay/publication/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md
 ```
 
-**Files:** `results/augmented-10mhz/model_metrics.csv`, `per_site_metrics.csv`, `source_block_metrics.csv`, `thresholds_and_train_counts.csv`, `aggregate_confusion_matrices.json`, `source_block_confusions.json`, and `dataset_audit.json`. `docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md` links the eight aggregate figures in `docs/figures/augmented-quality/`. Outputs in `results/` should stay Git-ignored.
-
-**Execution environment:** The benchmark was rerun using Python **3.12.15**, NumPy **2.3.5**, pandas **3.0.6**, scikit-learn **1.7.2**, and XGBoost **3.4.1**. No GPU, raw I/Q, production API, distributed cluster, or lab Vector integration was executed in this study.
-
-**Repository delivery:** This evaluation is prepared for publication with its source code, tests, executive summary, and aggregate figures. The underlying laboratory dataset and detailed evaluation results remain local and Git-ignored.
+To include the separately reviewed 92-row v2 result, pass `--v2-csv ../training_dataset_v2.csv --v1-csv data/processed/training_dataset.csv` to the reproduction command. The rerun produces stage-specific CSVs, confusion JSON, diagnostic figures and runtime measurements. The publication renderer checks its inputs against the run manifest and the three principal confusion matrices against their corresponding aggregate metrics. Keep the run directories and prediction-level artifacts local. [Run inputs and artifact inventory](REPRODUCIBILITY.md#cs523-submission-reproduction) · [Verification](VERIFICATION.md)
