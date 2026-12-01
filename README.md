@@ -2,6 +2,8 @@
 
 CS523 Team 4 studies whether RF data from the PSWS Grape Digital RF network is scientifically usable for its intended analysis. The repository includes an observation-level dashboard CSV pilot and a separate Digital RF window pipeline for training, inference, and local station alerts.
 
+This project addresses a longstanding challenge within the PSWS Lab: ensuring the scientific quality of data collected from independently operated stations. Historically, some stations have consistently submitted poor-quality data, requiring manual identification and communication with station owners to resolve underlying issues. This project aims to automate the process of assessing and labeling RF observation quality while establishing thresholds for notifying station owners when persistent data quality issues are detected. By automating quality assessment and station alerts, the project seeks to reduce manual oversight, improve data reliability, and support the continued growth of the PSWS network.
+
 ## Research questions
 
 | Question | Current evidence |
