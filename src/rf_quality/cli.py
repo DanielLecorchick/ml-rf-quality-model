@@ -302,9 +302,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "doctor":
         import importlib.util
-        for name, module in [("psws downloader", "requests"), ("digital-rf", "digital_rf"),
-                             ("xgboost", "xgboost"), ("MultiROCKET/aeon", "aeon"),
-                             ("InceptionTime/tsai", "tsai"), ("PyTorch autoencoder", "torch")]:
+
+        for name, module in (
+            ("psws downloader", "requests"), ("digital-rf", "digital_rf"),
+            ("xgboost", "xgboost"), ("MultiROCKET/aeon", "aeon"),
+            ("Native InceptionTime", "torch"), ("Legacy InceptionTime", "tsai"),
+            ("PyTorch autoencoder", "torch"),
+        ):
             print(f"{name:<24} {'available' if importlib.util.find_spec(module) else 'not installed'}")
         return 0
     raise AssertionError(args.command)

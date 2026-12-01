@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 from pathlib import Path
 
@@ -15,12 +17,13 @@ import numpy as np
 import pandas as pd
 import sklearn
 import xgboost
+from benchmark_dashboard_augmented import EXPERIMENTAL
+from benchmark_dashboard_augmented import PRIMARY as KEY
 
-CLASSES = ["Usable", "Partially usable", "Not usable"]
 SOURCE_ORDER = ["human", "human-folder", "synthetic"]
 SOURCE_NAMES = ["Reviewed export", "Imported folder labels", "Synthetic (training only)"]
-KEY = "confirmed_10mhz_station_loso"
 COLORS = {"usable": "#188977", "partially-usable": "#e8a53b", "not-usable": "#c65c59"}
+PUBLISHED_CSV_SHA256 = "54d1e83ffac7933510c98dcedfd448dd280cc411abfcadf015382b91b425ef46"
 
 
 def saveplot(fig: plt.Figure, out: Path) -> None:
@@ -136,10 +139,10 @@ def figures(
     ].copy()
     fig, ax = plt.subplots(figsize=(9.2, 6.2))
     mapping = {
-        KEY: "Verified-site reference",
-        "imported_training_unknown_site_frequency": "Imported added to train",
-        "imported_plus_synthetic_training_unknown_site_frequency": "Imported + synthetic train",
-        "unparented_synthetic_training_unknown_frequency": "Synthetic only added",
+        KEY: "Confirmed training only",
+        EXPERIMENTAL[0]: "Exploratory · added imports",
+        EXPERIMENTAL[1]: "Exploratory · added imports and synthetic",
+        EXPERIMENTAL[2]: "Exploratory · added synthetic",
     }
     palette = {
         KEY: "#188977",
@@ -148,15 +151,18 @@ def figures(
         "unparented_synthetic_training_unknown_frequency": "#9e73ad",
     }
     for scenario, g in selected.groupby("scenario"):
+        reference_only = scenario == KEY
+        color = palette[scenario]
         ax.scatter(
             g.false_rejection_rate_valid * 100,
             g.not_usable_recall * 100,
-            s=110,
-            color=palette.get(scenario),
-            label=mapping.get(scenario, scenario),
-            alpha=0.85,
-            edgecolor="white",
-            linewidth=0.8,
+            s=166 if reference_only else 82,
+            marker="D" if reference_only else "o",
+            facecolors="none" if reference_only else color,
+            edgecolors=color if reference_only else "white",
+            label=mapping[scenario],
+            linewidths=1.8 if reference_only else 0.8,
+            zorder=4 if reference_only else 3,
         )
         # Label only selected highlights, avoid clutter.
         for _, r in g.iterrows():
@@ -183,28 +189,27 @@ def figures(
     ax.set_xlim(-3, 39)
     ax.set_ylim(-5, 108)
     ax.set_title("Failure detection vs false rejection on the same 95 held-out real rows")
-    ax.legend(loc="lower left", frameon=False, fontsize=9)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2, frameon=False, fontsize=9)
     ax.grid(alpha=0.16)
     ax.spines[["top", "right"]].set_visible(False)
     saveplot(fig, out / "04_failure_recall_vs_false_rejection.png")
 
     key_defs = [
-        (f"{KEY}__two_stage_isolation_forest", "Reference: Isolation Forest"),
+        (f"{KEY}__two_stage_isolation_forest", "Confirmed training\nReference Isolation Forest"),
         (
             "imported_training_unknown_site_frequency__two_stage_logistic",
-            "Imported training: logistic",
+            "Exploratory training\nLogistic with imports",
         ),
         (
             "imported_plus_synthetic_training_unknown_site_frequency__multiclass_xgboost",
-            "Imported + synthetic training: XGBoost",
+            "Exploratory training\nXGBoost with imports and synthetic data",
         ),
     ]
     fig, axs = plt.subplots(1, 3, figsize=(14, 4.2), constrained_layout=True)
+    vmax = max(np.max(confusions[key]) for key, _ in key_defs)
     for ax, (key, title) in zip(axs, key_defs, strict=True):
         m = np.asarray(confusions[key])
-        im = ax.imshow(
-            m, cmap="Blues", vmin=0, vmax=max(np.max(confusions[t[0]]) for t in key_defs)
-        )
+        im = ax.imshow(m, cmap="Blues", vmin=0, vmax=vmax)
         for i in range(3):
             for j in range(3):
                 ax.text(
@@ -214,11 +219,11 @@ def figures(
                     ha="center",
                     va="center",
                     fontsize=12,
-                    weight="medium",
-                    color="black",
+                    weight="normal",
+                    color="white" if m[i, j] > 0.58 * vmax else "#182434",
                 )
-        ax.set_xticks([0, 1, 2], ["Usable", "Partial", "Failed"], rotation=25)
-        ax.set_yticks([0, 1, 2], ["Usable", "Partial", "Failed"])
+        ax.set_xticks([0, 1, 2], ["Usable", "Partial", "Not usable"], rotation=25)
+        ax.set_yticks([0, 1, 2], ["Usable", "Partial", "Not usable"])
         ax.set_xlabel("Predicted label")
         ax.set_ylabel("True label")
         ax.set_title(title, fontsize=10)
@@ -319,34 +324,56 @@ def model_table(frame: pd.DataFrame, site: bool = False) -> str:
     return "\n".join(lines)
 
 
-def render(df: pd.DataFrame, results: Path, out: Path, repo_commit: str) -> Path:
-    df = df.copy()
+def read_report_data(csv: Path, audit: dict) -> pd.DataFrame:
+    data = csv.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != audit.get("csv_sha256"):
+        raise ValueError("The CSV checksum does not match dataset_audit.json")
+    # The narrative and cohort labels describe the published 260-row snapshot.
+    if digest != PUBLISHED_CSV_SHA256:
+        raise ValueError("This report template requires the published augmented CSV")
+    return pd.read_csv(io.BytesIO(data), low_memory=False)
+
+
+def render(csv: Path, results: Path, out: Path, repo_commit: str) -> Path:
+    audit = json.loads((results / "dataset_audit.json").read_text(encoding="utf-8"))
+    df = read_report_data(csv, audit)
     metrics = pd.read_csv(results / "model_metrics.csv")
+    if set(EXPERIMENTAL) - set(metrics.scenario):
+        raise ValueError("Report requires benchmark outputs generated with --include-exploratory")
     sites = pd.read_csv(results / "per_site_metrics.csv")
-    external = pd.read_csv(results / "source_block_metrics.csv")
-    conf = json.loads((results / "aggregate_confusion_matrices.json").read_text())
-    audit = json.loads((results / "dataset_audit.json").read_text())
+    try:
+        external = pd.read_csv(results / "source_block_metrics.csv")
+    except pd.errors.EmptyDataError as error:
+        raise ValueError("Report requires the exploratory source-block results") from error
+    conf = json.loads((results / "aggregate_confusion_matrices.json").read_text(encoding="utf-8"))
     figs = out.parent / "figures" / "augmented-quality"
-    figures(df, metrics, sites, figs, conf, external)
     primary = metrics[metrics.scenario == KEY]
     imported = metrics[metrics.scenario == "imported_training_unknown_site_frequency"]
     both = metrics[metrics.scenario == "imported_plus_synthetic_training_unknown_site_frequency"]
     synthetic = metrics[metrics.scenario == "unparented_synthetic_training_unknown_frequency"]
-    reference = primary[primary.model == "two_stage_isolation_forest"].iloc[0]
+    primary_models = primary.set_index("model")
+    reference = primary_models.loc["two_stage_isolation_forest"]
+    q90 = primary_models.loc["two_stage_iforest_q90"]
+    q95 = primary_models.loc["two_stage_iforest_q95"]
     il = imported[imported.model == "two_stage_logistic"].iloc[0]
     xs = both[both.model == "multiclass_xgboost"].iloc[0]
     base_cm = np.asarray(conf[f"{KEY}__two_stage_isolation_forest"])
+    imported_cm = np.asarray(conf[f"{EXPERIMENTAL[0]}__two_stage_logistic"])
+    combined_cm = np.asarray(conf[f"{EXPERIMENTAL[1]}__multiclass_xgboost"])
+    valid, failed = base_cm[:2].sum(), base_cm[2].sum()
+    detected, rejected = base_cm[2, 2], base_cm[:2, 2].sum()
     source_block = external.sort_values("macro_f1", ascending=False)
     figbase = "figures/augmented-quality/"
     md = f"""# Executive summary — Augmented PSWS RF observation quality assessment
 
-**Date:** November 30, 2026
+**Evaluation snapshot:** November 30, 2026
 
-**Purpose:** Results from the newly supplied `training_dataset_augmented_80.csv` using the existing PSWS three-level RF-quality policies, plus targeted modeling refinements.
+**Purpose:** Reference evaluation of the 260-row augmented PSWS export and its training-source sensitivity experiments. The follow-up tuning report covers calibration and WI6P diagnostics.
 
 **Repository:** [DanielLecorchick/ml-rf-quality-model](https://github.com/DanielLecorchick/ml-rf-quality-model)
 
-**Source commit inspected:** `{repo_commit}`
+**Starting benchmark revision:** `{repo_commit}`
 
 **Dataset SHA-256:** `{audit["csv_sha256"]}`
 
@@ -354,7 +381,7 @@ def render(df: pd.DataFrame, results: Path, out: Path, repo_commit: str) -> Path
 
 ## Executive decision
 
-**Promising proof of concept, but the added training data is not yet certified for station-independent 10 MHz evaluation.** The best credible metadata-confirmed benchmark still uses the {audit["known_10mhz_real_rows"]} reviewed 10 MHz observations from {audit["known_10mhz_site_count"]} physical-site groups. Its original two-stage Isolation Forest obtained **macro F1 {reference.macro_f1:.3f}**, detected **12/13 unusable observations ({100 * reference.not_usable_recall:.1f}% recall)**, and falsely rejected **{int(round(reference.false_rejection_rate_valid * (55 + 27)))}/82 scientifically valid observations ({100 * reference.false_rejection_rate_valid:.1f}%)**.
+The confirmed benchmark uses {audit["known_10mhz_real_rows"]} reviewed 10 MHz observations from {audit["known_10mhz_site_count"]} physical-site groups. Its original two-stage Isolation Forest obtained **macro F1 {reference.macro_f1:.3f}**, detected **{detected}/{failed} unusable observations ({100 * reference.not_usable_recall:.1f}% recall)**, and falsely rejected **{rejected}/{valid} valid observations ({100 * reference.false_rejection_rate_valid:.1f}%)**.
 
 Adding the {len(df[df.label_source == "human-folder"])} imported folder-labeled records to *training* yielded an exploratory two-stage logistic result of **macro F1 {il.macro_f1:.3f}; failure recall {100 * il.not_usable_recall:.1f}%; false rejection {100 * il.false_rejection_rate_valid:.1f}%** on the same 95 known-site test rows. Adding both imported data and deduplicated synthetic records yielded multiclass XGBoost **macro F1 {xs.macro_f1:.3f}; failure recall {100 * xs.not_usable_recall:.1f}%; false rejection {100 * xs.false_rejection_rate_valid:.1f}%**. **Do not represent either as a verified generalization gain** until the imported station identities and frequencies are recovered. Unknown station overlap could invalidate the purported independent-site boundary.
 
@@ -407,7 +434,7 @@ The newly supplied CSV contains **260 rows** but not 260 independent, frequency-
 
 ![Primary classification results]({figbase}03_primary_model_comparison.png)
 
-*Figure 4 — Comparison of the six pre-existing policies and five targeted refinement policies on the confirmed 10 MHz holdouts.* Supervised models still have 0% failed-observation recall without imported training data. The original Isolation Forest remains the strongest overall verified-reference policy by pooled macro F1.
+*Figure 4 — Six reference policies and five training-only refinements on the confirmed 10 MHz holdouts. Bars show pooled macro F1, and the table above reports failure recall and false rejection.*
 
 ### Main confusion matrix and station errors
 
@@ -417,17 +444,16 @@ The newly supplied CSV contains **260 rows** but not 260 independent, frequency-
 {np.array2string(base_cm)}
 ```
 
-It correctly detects **12 of 13** true failed observations and incorrectly rejects **19 of 82 valid** observations. Recall and false-rejection trade off sharply as anomaly cutoffs change.
+It detects **{detected} of {failed}** failed observations and rejects **{rejected} of {valid} valid** observations.
 
 ![Per-site error distribution]({figbase}06_reference_errors_by_station.png)
 
-*Figure 5 — Where the reference Isolation Forest fails.* The model incorrectly rejects **all eight WI6P observations**. This points to domain or station-specific shift. The chart also exposes the distribution of errors among the other groups, including the one missed KD1LE failure.
+*Figure 5 — Valid recordings rejected and failures missed by the reference Isolation Forest, grouped by held-out physical site.*
 
 ### Refinement outcome
 
-- Training-only quantile cutoffs reduced valid false rejection from **23.2%** to **15.9%** (q90) or **8.5%** (q95), but failure recall fell from **92.3%** to **38.5%** or **7.7%** respectively. These changes were **not a net improvement**.
-- Robust scaling at q90 produced the same measured pooled performance as the ordinary q90 variant in this run.
-- Supervised threshold selection from training-only, row-stratified out-of-fold predictions **did not rescue the 0% failure recall** in the verified-reference evaluation. With failures concentrated in two physical sites, a reliable separate failure-site tuning fold is not presently available.
+- Training-only q90 and q95 cutoffs gave false rejection rates of **{q90.false_rejection_rate_valid:.1%}** and **{q95.false_rejection_rate_valid:.1%}**, with failure recall of **{q90.not_usable_recall:.1%}** and **{q95.not_usable_recall:.1%}**.
+- Supervised threshold selection from training-only, row-stratified out-of-fold predictions gave failure recall of **{primary_models.loc["two_stage_logistic_oof", "not_usable_recall"]:.1%}** for logistic regression and **{primary_models.loc["two_stage_xgboost_oof", "not_usable_recall"]:.1%}** for XGBoost. Only two sites supply failures.
 
 ## 4. Exploratory results using newly imported and synthetic training data
 
@@ -447,11 +473,11 @@ It correctly detects **12 of 13** true failed observations and incorrectly rejec
     md += f"""
 ![Failure detection and rejection tradeoff]({figbase}04_failure_recall_vs_false_rejection.png)
 
-*Figure 6 — Failure recall versus false rejection across selected policies. Comparison occurs on the same 95 known-site records, but the added-record scenarios may contain unknown physical-site overlap and are not accepted independent-site validations.*
+*Figure 6 — Failure recall versus false rejection on the same 95 confirmed test records. Outlined diamonds show confirmed-only training. Circles mark exploratory training, and coincident policies share coordinates.*
 
 ![Three confusion matrices]({figbase}05_three_confusion_matrices.png)
 
-*Figure 7 — Confusion matrices for the reference Isolation Forest, imported-trained logistic model, and imported-plus-synthetic-trained XGBoost. All correspond to the same 95 true 10 MHz records; the two augmented conditions are provisional.* The imported-only logistic model detected **13/13 failures and rejected 1/82 valid** observations. The combined-data XGBoost detected **12/13 failures and rejected 0/82 valid** observations. These attractive numbers make provenance recovery a high priority; they do **not** justify a claim of production readiness.
+*Figure 7 — Confusion matrices on the same 95 confirmed 10 MHz observations. The panels using imported or synthetic training data are exploratory.* The imported-only logistic model detected **{imported_cm[2, 2]}/{failed} failures and rejected {imported_cm[:2, 2].sum()}/{valid} valid** observations. The combined-data XGBoost detected **{combined_cm[2, 2]}/{failed} failures and rejected {combined_cm[:2, 2].sum()}/{valid} valid** observations.
 
 ### Reverse, cross-source stress test (not an external frequency-verified test)
 
@@ -467,7 +493,7 @@ As an additional sensitivity check, models fitted on all 95 confirmed 10 MHz obs
 
 1. **Request lab metadata first:** obtain station ID, channel frequency, capture timestamp/source archive, and physical-site grouping for all 91 imported recordings. Confirm which are genuinely 10 MHz before re-running the primary benchmark. This is the highest-value action for scientific credibility.
 2. **Keep synthetic strictly training-only:** the 73 construction-labeled examples are useful stress tests but may encode unrealistically extreme signal amplitudes. Group all 39 parent-derived examples with their original recordings and deduplicate identical feature fingerprints; never score synthetic rows as an independent real-data test.
-3. **Retain the reference as the defensible result:** 0.638 macro F1, 92.3% failure recall, 23.2% false rejection on 95 verified 10 MHz known-site holdouts. It is exploratory because failure cases occupy only two physical sites.
+3. **Retain the original Isolation Forest as the reference.** Failure cases occupy only two physical sites.
 4. **Do not replace the API contract yet:** the repository's current FastAPI feature endpoint serves binary artifacts, and the three-class policies in this study are evaluators, **not serialized, tested three-class API bundles**. Version the response schema and station alert semantics only after provenance and threshold validation.
 5. **Investigate WI6P and the missingness signal:** all eight WI6P rows were falsely rejected in the reference. Review receiver gain, station calibration, and spectral/continuity features before concluding that low amplitude or interference alone causes failure.
 6. **Validate future refinements against new real stations:** when the lab storage migration makes more records available, collect failed cases from multiple independent sites. Reserve a genuinely untouched site/date test set for the final model selection.
@@ -479,37 +505,45 @@ As an additional sensitivity check, models fitted on all 95 confirmed 10 MHz obs
 ```bash
 # Existing repository with Python 3.12, uv, and its committed lockfile
 uv sync --python 3.12 --locked --extra xgboost --extra dev
-uv run --locked --extra xgboost python scripts/benchmark_dashboard_augmented.py \\
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --locked --no-sync python scripts/benchmark_dashboard_augmented.py \\
   --csv data/processed/training_dataset_augmented_80.csv \\
   --out results/augmented-10mhz --include-exploratory
-uv run --locked --extra xgboost python scripts/render_dashboard_augmented_report.py \\
+uv run --locked --no-sync python scripts/render_dashboard_augmented_report.py \\
   --csv data/processed/training_dataset_augmented_80.csv \\
   --results results/augmented-10mhz \\
-  --out docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md
-uv run --locked --extra xgboost --extra dev python -m pytest -q
-uv run --locked --extra xgboost --extra dev ruff check .
+  --out results/augmented-10mhz/report/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md
 ```
 
 **Files:** `results/augmented-10mhz/model_metrics.csv`, `per_site_metrics.csv`, `source_block_metrics.csv`, `thresholds_and_train_counts.csv`, `aggregate_confusion_matrices.json`, `source_block_confusions.json`, and `dataset_audit.json`. `docs/EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md` links the eight aggregate figures in `docs/figures/augmented-quality/`. Outputs in `results/` should stay Git-ignored.
 
-**Execution environment:** The benchmark was rerun using Python **{audit["python"]}**, NumPy **{np.__version__}**, pandas **{pd.__version__}**, scikit-learn **{sklearn.__version__}**, and XGBoost **{xgboost.__version__}**. No GPU, raw I/Q, production API, distributed cluster, or lab Vector integration was executed in this study.
+**Execution environment:** The benchmark audit records Python **{audit["python"]}**. The report renderer used NumPy **{np.__version__}**, pandas **{pd.__version__}**, scikit-learn **{sklearn.__version__}**, and XGBoost **{xgboost.__version__}**. This study evaluates CPU models from tabular RF summaries.
 
 **Repository delivery:** This evaluation is prepared for publication with its source code, tests, executive summary, and aggregate figures. The underlying laboratory dataset and detailed evaluation results remain local and Git-ignored.
 """
-    out.write_text(md)
+    figures(df, metrics, sites, figs, conf, external)
+    out.write_text(md, encoding="utf-8")
     return out
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--csv", required=True, type=Path)
-    p.add_argument("--results", required=True, type=Path)
+    inputs = p.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--results", type=Path, help="Historical augmented benchmark directory")
+    inputs.add_argument("--submission-run", type=Path, help="Completed CS523 reproduction directory")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--source-commit", default="61f673cb2e977a575c2b48013e23a53b756c831f")
     a = p.parse_args()
-    df = pd.read_csv(a.csv, low_memory=False)
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    print(render(df, a.results, a.out, a.source_commit))
+    try:
+        if a.submission_run:
+            from _cs523_submission_report import build_publication
+
+            print(build_publication(a.csv, a.submission_run, a.out))
+        else:
+            print(render(a.csv, a.results, a.out, a.source_commit))
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        p.error(str(error))
 
 
 if __name__ == "__main__":

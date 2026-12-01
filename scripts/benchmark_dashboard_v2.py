@@ -140,8 +140,10 @@ def _xgboost(X: np.ndarray, y: np.ndarray, seed: int):
     if len(classes) == 2:
         model = XGBClassifier(**common, objective="binary:logistic", eval_metric="logloss")
     else:
+        # Fixed-round fits have no eval set. XGBoost 3.4.1 can initialize CUDA for
+        # mlogloss even on CPU, so leave the unused metric disabled.
         model = XGBClassifier(**common, objective="multi:softprob", num_class=len(classes),
-                              eval_metric="mlogloss")
+                              disable_default_eval_metric=True)
     return model.fit(X, y, sample_weight=weights)
 
 
@@ -351,16 +353,15 @@ def report_text(profile: dict, rows: list[dict]) -> str:
         )
     text += [
         "", "## Design and caveats", "",
-        "All 92 observations participate in every evaluated policy. Each physical site is held",
+        f"All {profile['observations']} observations participate in every evaluated policy. Each physical site is held",
         "out once; models fit on other sites. Parameters and decision rules are prespecified,",
         "not selected using held-out test observations. In the two-stage models, the first",
         "model learns **not usable** versus **valid** (usable + partially usable); the second",
         "learns partial versus usable on valid training observations only. The Isolation",
         "Forest rejection model is fitted on both usable and partially usable examples.", "",
-        "Only two sites supply any not-usable examples; a three-way independent site",
-        "train/validation/test protocol is infeasible. Results should not be treated as",
-        "generalizable or compared as direct improvements over v1. Some failed observations",
-        "have many missing measurements, and low amplitude alone does not prove failure.", "",
+        f"Not-usable examples come from {len(profile['not_usable_sites'])} physical site groups.",
+        "Interpret these results in light of that coverage and the changed label task relative to v1.",
+        "Missing measurements and low amplitude require context from the underlying recording.", "",
         "The amplitude/flatness summary is descriptive; no threshold was derived from test",
         "labels. Review source metadata and RF trace evidence before using it operationally.", "",
         "## Files", "",
@@ -411,7 +412,7 @@ def main(argv: list[str] | None = None) -> None:
             "not-usable": "failed / cannot be used",
         },
         "split_protocol": "leave one physical site out; fixed parameters, no validation tuning",
-        "warning": "only two sites have not-usable examples; exploratory site generalization",
+        "warning": "exploratory site generalization; see not_usable_sites for failure coverage",
     }
     args.out.mkdir(parents=True, exist_ok=True)
     if args.v1:

@@ -2,6 +2,8 @@
 
 Obtain the project team's reviewed PSWS dashboard export and save the original bytes as `data/processed/training_dataset.csv`. The source is an observation-level export with feature version `sqa-0.1` and label schema `research-usability-v1`. The export contains 63 rows. The project keeps source datasets and full benchmark outputs outside Git. The [pilot study](CSV_PILOT_STUDY.md) includes a versioned set of aggregate figures. See the [project README](../README.md) for installation and the window workflow.
 
+This guide reproduces the historical binary pilot and supplies the baseline for the v1 diagnostics, tuning, and binary feature artifact exports. The later confirmed benchmark uses three labels and a separate CSV. [Augmented executive summary](EXECUTIVE_SUMMARY_AUGMENTED_10MHZ.md)
+
 ```bash
 printf '%s\n' 'bab5e32406813fa6154e6b0aa050409f6ce243e3881cfd2154e591e8dc208a67  data/processed/training_dataset.csv' | sha256sum -c -
 uv sync --python 3.12 --locked --extra xgboost
