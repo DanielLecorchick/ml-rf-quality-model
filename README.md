@@ -121,3 +121,7 @@ CUDA_VISIBLE_DEVICES="" uv run --locked --no-sync python -m pytest -q
 | [docs/](docs/README.md) | Guides, scientific reports, aggregate figures, and verification history |
 
 The most valuable next research steps are to add independently reviewed failures from more physical sites, recover the imported recording provenance, and validate receiver and coverage effects at WI6P. Multi-site window labels and incident/recovery timelines are needed to measure window model accuracy and station alert utility. Read the [documentation index](docs/README.md) or the [research progress log](docs/RESEARCH_PROGRESS.md) for the evidence behind each research question.
+
+## AI Acknowledgment
+
+Generative AI tools, including ChatGPT and OpenAI Codex, were used to assist with software development, debugging, code refactoring, test development, documentation, and implementation review. The project authors reviewed and validated the resulting implementations, experimental outputs, and technical documentation and take responsibility for their accuracy and correctness.
